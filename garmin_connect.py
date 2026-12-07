@@ -9,15 +9,11 @@ from garminconnect import Garmin, GarminConnectAuthenticationError, GarminConnec
 from config import logger, check_garmin_credentials, ACTIVITY_DAYS_RANGE, ACTIVITY_TYPE_TRANSLATIONS, RUNNING_THROUGH_GITHUB, LOGO_PATH, GARMIN_TOKENSTORE
 from todoist_integration import create_todoist_task
 from task_tracker import init_db, task_exists, mark_task_created
-from utils import ensure_dir
 
 # Define global variable for API
 API = None
 
 # Ensure project graphics directory exist
-PLOTS_DIR = "graphics"
-ensure_dir(PLOTS_DIR)
-
 
 def translate_activity_type(type_key):
     """Return the Norwegian activity name for a given Garmin Connect type key."""
