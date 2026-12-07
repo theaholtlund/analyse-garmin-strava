@@ -120,23 +120,6 @@ def check_garmin_credentials():
     return creds
 
 
-def get_mowl_credentials():
-    """Return the credentials needed for MOWL Cycling functionality."""
-    return {
-        "MOWL_USER": load_env("MOWL_USER"),
-        "MOWL_PASS": load_env("MOWL_PASS")
-    }
-
-
-def check_mowl_credentials():
-    """Check if MOWL Cycling credentials are set and log a warning if any are missing."""
-    creds = get_mowl_credentials()
-    missing = [k for k, v in creds.items() if not v]
-    if missing:
-        logger.warning("Missing credential for MOWL Cycling: %s", missing)
-    return creds
-
-
 def get_todoist_credentials():
     """Return the credentials needed for Todoist functionality."""
     return {
