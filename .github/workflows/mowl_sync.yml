@@ -1,4 +1,4 @@
-name: MOWL to Garmin sync
+name: Sync MOWL to Garmin Connect
 
 on:
   workflow_dispatch:
