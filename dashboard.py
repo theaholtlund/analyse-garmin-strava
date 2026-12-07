@@ -97,47 +97,6 @@ def filter_running_activities(df):
     return df_running
 
 
-def generate_weekly_running_status(goal_km=3650):
-    """Generate a weekly status report for yearly running progress, intended to be sent every Sunday."""
-    logger.info("Generating weekly running status report")
-
-    garmin_creds = check_garmin_credentials()
-
-    today = datetime.date.today()
-    start_of_year = datetime.date(today.year, 1, 1)
-
-    _, df_all = fetch_data(start_of_year, today, garmin_creds)
-    if df_all is None or df_all.empty:
-        logger.warning("No activities fetched for weekly report")
-        return None
-
-    df_running = filter_running_activities(df_all)
-    total_km = df_running['distance_km'].sum() if not df_running.empty else 0
-
-    days_passed = (today - start_of_year).days + 1
-    days_in_year = (datetime.date(today.year + 1, 1, 1) - start_of_year).days
-    weeks_passed = days_passed // 7
-    expected_km_by_now = goal_km * days_passed / days_in_year
-    delta_km = total_km - expected_km_by_now
-
-    status = {
-        "date": today.isoformat(),
-        "year": today.year,
-        "total_km": round(total_km, 1),
-        "goal_km": goal_km,
-        "expected_km_by_now": round(expected_km_by_now, 1),
-        "delta_km": round(delta_km, 1),
-        "weeks_passed": weeks_passed
-    }
-
-    logger.info(
-        "Weekly status: %.1f km run, %.1f km vs plan",
-        status["total_km"], status["delta_km"]
-    )
-
-    return status
-
-
 def generate_dashboard(show_plot=True):
     """Fetch activities from Garmin Connect and generate running dashboard."""
     logger.info("Starting dashboard generation")
