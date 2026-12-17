@@ -27,7 +27,7 @@ source .venv/bin/activate
 
 ## Garmin MFA and GitHub Actions
 
-Garmin MFA cannot be completed inside a scheduled GitHub Actions run. Log in once locally, save the Garmin token file, and let the workflow restore that token file from a GitHub secret.
+Garmin MFA cannot be completed inside a scheduled GitHub Actions run. The Garmin-to-Todoist and MOWL workflows share the Garmin session in the encrypted MOWL journal, and save refreshed tokens there. They use the same concurrency group so the journal is updated by only one workflow at a time.
 
 1. Install the requirements locally:
 
@@ -55,7 +55,7 @@ pbcopy < ~/.garminconnect/garmin_tokens.json
 
 4. Keep these existing GitHub secrets configured too: `GARMIN_USER`, `GARMIN_PASS`, `TODOIST_SECTION_ID`, `TODOIST_PROJECT_ID`, and `TODOIST_API_TOKEN`.
 
-After that, the scheduled workflow writes the token JSON back to `~/.garminconnect/garmin_tokens.json`, sets `GARMINTOKENS=~/.garminconnect`, and the `garminconnect` library refreshes the session automatically. If Garmin later revokes or expires the refresh token, rerun `python scripts/create_garmin_tokens.py` and update `GARMIN_TOKENS_JSON`.
+The `GARMIN_TOKENS_JSON` secret is still used for MOWL dry runs. Scheduled Garmin-to-Todoist and MOWL runs instead use the tokens in the encrypted journal, protected by `MOWL_STATE_KEY`. If that session expires or is revoked, updating `GARMIN_TOKENS_JSON` alone does not update the encrypted journal.
 
 ## Configure Environment Variables
 

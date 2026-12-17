@@ -6,11 +6,16 @@ on:
     - cron: "0 6-21/3 * * *" # Run workflow every three hours between 06:00 and 21:00 daily
   workflow_dispatch: # Allow manual trigger
 
+# Both workflows update the same encrypted Garmin session and journal.
+concurrency:
+  group: mowl-garmin-sync
+  cancel-in-progress: false
+
 jobs:
   garmin-connect-task:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
 
     steps:
       - name: Checkout the repo # Ensure the workflow has access to the code
@@ -35,29 +40,16 @@ jobs:
           restore-keys: |
             garmin-tasks-db-
 
-      - name: Restore Garmin Connect tokens
-        env:
-          GARMIN_TOKENS_JSON: ${{ secrets.GARMIN_TOKENS_JSON }}
-        run: |
-          set -euo pipefail
-          if [ -z "${GARMIN_TOKENS_JSON:-}" ]; then
-            echo "Missing GARMIN_TOKENS_JSON secret. Run scripts/create_garmin_tokens.py locally and add ~/.garminconnect/garmin_tokens.json as a GitHub secret."
-            exit 1
-          fi
-          mkdir -p "$HOME/.garminconnect"
-          umask 077
-          printf '%s' "$GARMIN_TOKENS_JSON" > "$HOME/.garminconnect/garmin_tokens.json"
-          chmod 600 "$HOME/.garminconnect/garmin_tokens.json"
-
       - name: Run the Garmin Connect script # Execute main script
         env:
           GARMIN_USER: ${{ secrets.GARMIN_USER }}
           GARMIN_PASS: ${{ secrets.GARMIN_PASS }}
-          GARMINTOKENS: ~/.garminconnect
+          MOWL_STATE_KEY: ${{ secrets.MOWL_STATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
           TODOIST_SECTION_ID: ${{ secrets.TODOIST_SECTION_ID }}
           TODOIST_PROJECT_ID: ${{ secrets.TODOIST_PROJECT_ID }}
           TODOIST_API_TOKEN: ${{ secrets.TODOIST_API_TOKEN }}
-        run: python garmin_connect.py
+        run: python -m scripts.run_garmin_tasks
 
   keep-workflow-activity:
     runs-on: ubuntu-slim
