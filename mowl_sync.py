@@ -38,6 +38,18 @@ def activity_interval(activity):
     return start, start + dt.timedelta(seconds=duration)
 
 
+def fit_interval(path):
+    """Build the activity interval used for matching from a FIT recording."""
+    records, _ = read_fit(path)
+    begin, finish = min(records), max(records)
+    return begin, finish
+
+
+def fit_match_interval(path):
+    begin, finish = fit_interval(path)
+    return {'start_date': begin.isoformat(), 'elapsed_time': (finish - begin).total_seconds()}
+
+
 def find_garmin_match(activity, garmin_activities):
     start, end = activity_interval(activity)
     matches = []
@@ -226,6 +238,17 @@ def verify_uploaded_metrics(detail, fit_path):
         raise ValueError('Imported Garmin distance is unavailable')
 
 
+def delete_garmin_activity(api, activity_id):
+    api.delete_activity(activity_id)
+    try:
+        api.get_activity(activity_id)
+    except Exception as exc:
+        if '404' not in str(exc):
+            raise RuntimeError('Cannot verify deletion of original Garmin activity') from exc
+    else:
+        raise RuntimeError('Original Garmin activity is still accessible')
+
+
 def replace_garmin_original(ident, original_id, api, journal, folder):
     """Backups are checkpointed before deleting; uncertain mutations are never retried."""
     original_id = str(original_id)
@@ -241,14 +264,7 @@ def replace_garmin_original(ident, original_id, api, journal, folder):
     journal.update(ident, 'deleting_original')
     log.info('Strava %s: deleting backed-up Garmin original %s before upload', ident, original_id)
     try:
-        api.delete_activity(original_id)
-        try:
-            api.get_activity(original_id)
-        except Exception as exc:
-            if '404' not in str(exc):
-                raise RuntimeError('Could not confirm Garmin deletion') from exc
-        else:
-            raise RuntimeError('Original Garmin activity is still accessible')
+        delete_garmin_activity(api, original_id)
         journal.update(ident, 'original_deleted')
     except Exception as exc:
         journal.update(ident, 'deletion_uncertain', detail=str(exc)[:500])
@@ -287,9 +303,7 @@ def recover_conflict(activity, api, journal, rows):
     if not artifact_dir:
         raise RuntimeError('Missing backups for conflict recovery')
     folder = Path(artifact_dir)
-    records, _ = read_fit(folder / 'mowl-original.fit')
-    begin, finish = min(records), max(records)
-    match = find_garmin_match({'start_date': begin.isoformat(), 'elapsed_time': (finish - begin).total_seconds()}, rows)
+    match = find_garmin_match(fit_match_interval(folder / 'mowl-original.fit'), rows)
     if not match or str(match['activityId']) != state[1]:
         raise RuntimeError('Cannot uniquely identify the original Garmin activity for conflict recovery')
     log.info('Strava %s: Garmin rejected the earlier upload; resuming with backed-up original', ident)
@@ -306,10 +320,7 @@ def reconcile_uploaded(activity, api, journal, rows):
             journal.failure_detail(ident) != 'Garmin did not return exactly one imported activity'):
         return False
     folder = Path(folder_name)
-    records, _ = read_fit(folder / 'mowl-original.fit')
-    begin, finish = min(records), max(records)
-    interval = {'start_date': begin.isoformat(), 'elapsed_time': (finish - begin).total_seconds()}
-    match = find_garmin_match(interval, rows)
+    match = find_garmin_match(fit_match_interval(folder / 'mowl-original.fit'), rows)
     if not match or str(match['activityId']) == state[1]:
         return False
     candidate_id = str(match['activityId'])
@@ -406,8 +417,8 @@ def cleanup_uploaded(activity, api, journal, root, days, marker):
         start = (original.get('summaryDTO') or {}).get('startTimeGMT')
         if not start or abs((timestamp(start) - identity[2]).total_seconds()) > 1:
             raise RuntimeError('Original Garmin activity start does not match backup')
-    mowl_records, _ = read_fit(mowl_file)
-    ride_day = min(mowl_records).astimezone().date()
+    begin, _ = fit_interval(mowl_file)
+    ride_day = begin.astimezone().date()
     candidates = [x for x in recent_rides(days, marker, include_all=True)
                   if str(x['id']) != ident and marker.casefold() not in x['name'].casefold()
                   and abs((dt.date.fromisoformat(x['date']) - ride_day).days) <= 1]
@@ -441,14 +452,7 @@ def cleanup_uploaded(activity, api, journal, root, days, marker):
             delete_confirmed_watch_copy(duplicate_id, ident, mowl_file, backup, garmin_file)
         if state[0] != 'uploaded_replacement':
             log.info('Strava %s: replacing Garmin original %s with %s', ident, original_id, uploaded_id)
-            api.delete_activity(original_id)
-            try:
-                api.get_activity(original_id)
-            except Exception as exc:
-                if '404' not in str(exc):
-                    raise RuntimeError('Cannot verify deletion of original Garmin activity') from exc
-            else:
-                raise RuntimeError('Original Garmin activity is still accessible')
+            delete_garmin_activity(api, original_id)
         journal.update(ident, 'complete', uploaded_id)
     except Exception as exc:
         journal.update(ident, 'cleanup_uncertain', uploaded_id, str(exc)[:500])
@@ -524,10 +528,9 @@ def main(argv=None):
                     failures += 1
                     log.error('Strava %s: journal status %s requires review; no automatic retry', activity['id'], previous[0])
                     log.error('Strava %s: %s', activity['id'], safe_failure_reason(journal.failure_detail(activity['id'])))
-                    if previous[0] == 'uncertain' and journal.artifacts(activity['id']):
-                        records, _ = read_fit(Path(journal.artifacts(activity['id'])) / 'mowl-original.fit')
-                        begin, finish = min(records), max(records)
-                        interval = {'start_date': begin.isoformat(), 'elapsed_time': (finish - begin).total_seconds()}
+                    artifact_dir = journal.artifacts(activity['id']) if previous[0] == 'uncertain' else None
+                    if artifact_dir:
+                        interval = fit_match_interval(Path(artifact_dir) / 'mowl-original.fit')
                         for candidate in rows:
                             if find_garmin_match(interval, [candidate]):
                                 log.info('Strava %s: overlapping Garmin activity %s requires verification', activity['id'], candidate['activityId'])
@@ -540,8 +543,7 @@ def main(argv=None):
                     raise RuntimeError('Could not download MOWL original')
                 fit = Path(tmp) / 'validated.fit'
                 fit.write_bytes(fit_bytes(files[0]))
-                records, _ = read_fit(fit)
-                begin, finish = min(records), max(records)
+                begin, finish = fit_interval(fit)
                 if now - begin > dt.timedelta(days=args.days) or (after and begin < after):
                     log.info('Strava %s: outside the configured date range', activity['id'])
                     continue

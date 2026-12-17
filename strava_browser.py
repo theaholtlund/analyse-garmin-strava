@@ -12,7 +12,8 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
 
-def recent_rides(days, marker, activity_id=None, include_all=False):
+def open_browser():
+    """Open the dedicated signed-in Strava profile in headless Chrome."""
     profile = Path(os.getenv('STRAVA_CHROME_PROFILE', 'outputs/strava-browser-profile')).expanduser().resolve()
     if not profile.is_dir():
         raise RuntimeError('Set up the Strava browser session first')
@@ -20,7 +21,11 @@ def recent_rides(days, marker, activity_id=None, include_all=False):
     options.add_argument('--headless=new')
     options.add_argument('--window-size=1200,900')
     options.add_argument(f'--user-data-dir={profile}')
-    driver = webdriver.Chrome(options=options)
+    return webdriver.Chrome(options=options)
+
+
+def recent_rides(days, marker, activity_id=None, include_all=False):
+    driver = open_browser()
     try:
         driver.get('https://www.strava.com/athlete/training')
         if urlparse(driver.current_url).path != '/athlete/training':
@@ -84,14 +89,7 @@ def delete_confirmed_watch_copy(activity_id, mowl_id, mowl_file, strava_watch_fi
     duration = min((max(mowl) - min(mowl)).total_seconds(), (max(watch) - min(watch)).total_seconds())
     if duration <= 0 or (end - start).total_seconds() < 0.8 * duration:
         raise ValueError('The MOWL and Garmin recordings do not overlap sufficiently')
-    profile = Path(os.getenv('STRAVA_CHROME_PROFILE', 'outputs/strava-browser-profile')).expanduser().resolve()
-    if not profile.is_dir():
-        raise RuntimeError('Strava browser session is unavailable')
-    options = Options()
-    options.add_argument('--headless=new')
-    options.add_argument('--window-size=1200,900')
-    options.add_argument(f'--user-data-dir={profile}')
-    driver = webdriver.Chrome(options=options)
+    driver = open_browser()
     try:
         driver.get(f'https://www.strava.com/activities/{mowl_id}')
         if (urlparse(driver.current_url).path != f'/activities/{mowl_id}' or
