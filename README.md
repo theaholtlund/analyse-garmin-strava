@@ -17,7 +17,7 @@ Work in progress. Project working with Strava and Garmin Connect data in various
 
 - Python ≥ 3.12, as this is required by the pinned GarminConnect version
 - ChromeDriver, which can be installed for example via Homebrew
-- Strava developer app, created at <https://www.strava.com/settings/api>
+- Strava developer app for the optional Strava API scripts, MOWL sync uses a saved browser session
 
 ## Create a Virtual Environment
 
@@ -107,7 +107,7 @@ Testing:
 The project has a tests directory and uses pytest with mocked APIs.
 
 ```bash
-pytest -v
+python -m pytest -v
 ```
 
 ## Useful External Resources
@@ -115,7 +115,7 @@ pytest -v
 - [Garmin API Integration for Developers](https://help.validic.com/space/VCS/1681490020/Garmin+API+Integration+for+Developers): Contains list with the names of all Garmon Connect activities
 - [Previous problem with Garmin Connect Authentication](https://github.com/cyberjunky/python-garminconnect/issues/332): Discussion related to problems authenticating with Garmi Connect
 
-## Experimental MOWL and Garmin FIT merge
+## MOWL and Garmin FIT merge
 
 Create a local test file from a MOWL original FIT and a Garmin original FIT or
 Garmin original ZIP:
@@ -132,14 +132,11 @@ as the total, without scaling the original MOWL distance series. Elapsed time
 covers both recordings; timer time is the larger explicitly recorded timer value,
 if present. These are different measures, especially when a device was paused.
 
-This is an experimental local export, not an automated synchronization. The
-summary distance may differ from the record series and Garmin may recalculate it.
+The summary distance may differ from the record series and Garmin may recalculate it.
 The Garmin file supplies the base, including its device-specific messages, laps,
 events, calories and training-effect fields. MOWL power and cadence summaries
 are added; pause events remain Garmin’s. Some summaries may not describe the
-added data exactly, and Garmin may ignore or recalculate fields on import. Import
-behavior, including possible duplicates or rejection, has not been verified. Keep both originals and do not delete the watch
-activity based on this file without checking the imported result.
+added data exactly, and Garmin may ignore or recalculate fields on import. The automated sync checks important metrics after import and retains encrypted backups of the originals.
 
 ## Automatic MOWL to Garmin sync
 
