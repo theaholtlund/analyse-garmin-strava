@@ -297,6 +297,36 @@ def recover_conflict(activity, api, journal, rows):
     return True
 
 
+def reconcile_uploaded(activity, api, journal, rows):
+    """Identify an upload with a lost/malformed response by its exact FIT bytes."""
+    ident = str(activity['id'])
+    state = journal.get(ident)
+    folder_name = journal.artifacts(ident)
+    if (not state or state[0] != 'uncertain' or not state[1] or not folder_name or
+            journal.failure_detail(ident) != 'Garmin did not return exactly one imported activity'):
+        return False
+    folder = Path(folder_name)
+    records, _ = read_fit(folder / 'mowl-original.fit')
+    begin, finish = min(records), max(records)
+    interval = {'start_date': begin.isoformat(), 'elapsed_time': (finish - begin).total_seconds()}
+    match = find_garmin_match(interval, rows)
+    if not match or str(match['activityId']) == state[1]:
+        return False
+    candidate_id = str(match['activityId'])
+    data = api.download_activity(candidate_id, api.ActivityDownloadFormat.ORIGINAL)
+    with tempfile.NamedTemporaryFile(dir=folder) as downloaded:
+        downloaded.write(data)
+        downloaded.flush()
+        if fit_bytes(downloaded.name) != fit_bytes(folder / 'to-garmin.fit'):
+            raise RuntimeError('Garmin activity does not match the uploaded FIT backup')
+    detail = api.get_activity(candidate_id)
+    if str(detail.get('activityId')) != candidate_id:
+        raise RuntimeError('Cannot verify recovered Garmin activity')
+    journal.update(ident, 'uploaded_replacement', candidate_id)
+    log.info('Strava %s: verified uploaded Garmin activity %s against FIT backup', ident, candidate_id)
+    return True
+
+
 def process(activity, match, api, downloader, journal, root, apply):
     ident = str(activity['id'])
     if not ident.isdigit():
@@ -486,7 +516,7 @@ def main(argv=None):
         try:
             previous = journal.get(activity['id'])
             if previous:
-                if args.apply and previous[0] == 'uncertain' and recover_conflict(activity, api, journal, rows):
+                if args.apply and previous[0] == 'uncertain' and (recover_conflict(activity, api, journal, rows) or reconcile_uploaded(activity, api, journal, rows)):
                     cleanup_uploaded(activity, api, journal, root, args.days, marker)
                 elif args.apply and previous[0] in ('uploaded', 'awaiting_strava', 'uploaded_replacement'):
                     cleanup_uploaded(activity, api, journal, root, args.days, marker)

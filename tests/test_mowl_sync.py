@@ -97,6 +97,33 @@ def test_conflict_recovery_requires_unambiguous_garmin_rejection(tmp_path, activ
     assert len(called) == 1
 
 
+def test_reconcile_requires_exact_uploaded_file(tmp_path, activity):
+    import mowl_sync
+    start = dt.datetime(2026, 11, 23, 5, 54, 44, tzinfo=dt.timezone.utc)
+    folder = tmp_path / 'artifacts'
+    folder.mkdir()
+    make_fit(folder / 'mowl-original.fit', start, [(0, {}), (1000, {})], 100)
+    make_fit(folder / 'to-garmin.fit', start, [(0, {}), (1000, {})], 100)
+    journal = Journal(tmp_path / 'db')
+    journal.reserve('1', '55', folder)
+    journal.update('1', 'uncertain', detail='Garmin did not return exactly one imported activity')
+    class API:
+        class ActivityDownloadFormat:
+            ORIGINAL = 1
+        data = b'wrong'
+        def download_activity(self, ident, fmt):
+            return self.data
+        def get_activity(self, ident):
+            return {'activityId': int(ident)}
+    api = API()
+    with pytest.raises(RuntimeError, match='does not match'):
+        mowl_sync.reconcile_uploaded(activity, api, journal, [row(123)])
+    assert journal.get('1')[0] == 'uncertain'
+    api.data = (folder / 'to-garmin.fit').read_bytes()
+    assert mowl_sync.reconcile_uploaded(activity, api, journal, [row(123)])
+    assert journal.get('1') == ('uploaded_replacement', '55', '123')
+
+
 def test_merge_path_uploads_mowl_and_garmin_data(tmp_path, activity, monkeypatch):
     import io
     import zipfile
