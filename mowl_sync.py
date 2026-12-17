@@ -7,6 +7,7 @@ import zipfile
 import fitdecode
 import logging
 import os
+import re
 from pathlib import Path
 import shutil
 import sqlite3
@@ -80,6 +81,10 @@ class Journal:
     def get(self, ident):
         return self.db.execute('SELECT status, garmin_original_id, garmin_upload_id FROM mowl_sync WHERE strava_id=?', (str(ident),)).fetchone()
 
+    def failure_detail(self, ident):
+        row = self.db.execute('SELECT detail FROM mowl_sync WHERE strava_id=?', (str(ident),)).fetchone()
+        return row[0] if row else None
+
     def reserve(self, ident, original, artifact_dir=None):
         # Reservation precedes upload. A crash or network error remains uncertain
         # and is never automatically retried, preventing accidental duplicates.
@@ -133,6 +138,23 @@ def uploaded_activity_id(response):
     if not ident or not str(ident).isdigit():
         raise ValueError('Garmin did not return an activity ID')
     return str(ident)
+
+
+def safe_failure_reason(detail):
+    """Expose known errors and HTTP status only, never raw API responses or tokens."""
+    known = (
+        'Unexpected Garmin upload response',
+        'Garmin did not confirm a successful import',
+        'Garmin did not return exactly one imported activity',
+        'Garmin did not return an activity ID',
+        'Uploaded Garmin activity could not be verified',
+    )
+    if detail in known:
+        return detail
+    match = re.search(r'\b(400|401|403|404|409|413|422|429|500|502|503|504)\b', detail or '')
+    if match:
+        return f'Garmin or journal request returned HTTP {match.group(1)}'
+    return 'The original error is unavailable or cannot safely be shown in the log'
 
 
 def fit_bytes(path):
@@ -251,6 +273,7 @@ def process(activity, match, api, downloader, journal, root, apply):
         journal.update(ident, 'uploaded', uploaded)
     except Exception as exc:
         journal.update(ident, 'uncertain', detail=str(exc)[:500])
+        log.error('Strava %s: %s', ident, safe_failure_reason(str(exc)))
         raise RuntimeError('Upload may have happened; journal blocks automatic retry. Check Garmin before resolving.') from exc
     log.info('Strava %s: uploaded Garmin activity %s; checking before cleanup', ident, uploaded)
     return 'uploaded'
@@ -399,6 +422,10 @@ def main(argv=None):
             if previous:
                 if args.apply and previous[0] in ('uploaded', 'awaiting_strava'):
                     cleanup_uploaded(activity, api, journal, root, args.days, marker)
+                elif previous[0] in ('uploading', 'uncertain', 'cleanup_in_progress', 'cleanup_uncertain'):
+                    failures += 1
+                    log.error('Strava %s: journal status %s requires review; no automatic retry', activity['id'], previous[0])
+                    log.error('Strava %s: %s', activity['id'], safe_failure_reason(journal.failure_detail(activity['id'])))
                 else:
                     log.info('Activity is already recorded as %s', previous[0])
                 continue

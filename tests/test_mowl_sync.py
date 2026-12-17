@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from mowl_sync import Journal, find_garmin_match, process, uploaded_activity_id
+from mowl_sync import Journal, find_garmin_match, process, uploaded_activity_id, safe_failure_reason
 from test_merge_cycling_fit import make_fit
 
 
@@ -65,7 +65,14 @@ def test_failed_upload_is_not_retried(tmp_path, activity):
     with pytest.raises(RuntimeError, match='may have happened'):
         process(activity, None, API(), lambda *_: source, journal, tmp_path / 'out', True)
     assert journal.get(1)[0] == 'uncertain'
+    assert journal.failure_detail(1) == 'response lost'
     assert process(activity, None, API(), lambda *_: source, journal, tmp_path / 'out', True) == 'skipped'
+
+
+def test_upload_failure_diagnostics_do_not_expose_api_details():
+    assert safe_failure_reason('Garmin did not confirm a successful import') == 'Garmin did not confirm a successful import'
+    assert safe_failure_reason('409 Client Error at https://example.com/?token=secret') == 'Garmin or journal request returned HTTP 409'
+    assert 'secret' not in safe_failure_reason('unexpected response containing secret')
 
 
 def test_merge_path_uploads_mowl_and_garmin_data(tmp_path, activity):
