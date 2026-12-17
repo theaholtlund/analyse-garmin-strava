@@ -145,6 +145,9 @@ activity based on this file without checking the imported result.
 
 A GitHub Actions job checks for MOWL activities every 15 minutes and waits at
 least 30 minutes after an activity ends for the Garmin watch to synchronize.
+Manual runs also synchronize by default; select `dry_run` to inspect the plan
+without uploading or deleting activities. The synchronization step reports its
+progress and activity IDs in the Actions log.
 It uses the saved Strava session and the existing Garmin credentials. The Strava
 API application is inactive, so the job uses the Strava website session. An
 expired browser session requires renewing the `MOWL_STRAVA_SESSION` secret.
@@ -154,7 +157,9 @@ fallback, or imports MOWL alone if no Garmin activity has appeared. If Garmin
 arrives later than the waiting period, it will not be merged automatically.
 After checking the imported Garmin metrics and verifying the duplicate's device
 and session against the original FIT, it deletes the watch copy from Strava and
-replaces the original Garmin activity. The MOWL Strava activity is protected.
+replaces the original Garmin activity. If no matching watch copy is present on
+Strava, it replaces the Garmin original without deleting anything on Strava. A
+watch copy arriving later will not be removed automatically. The MOWL Strava activity is protected.
 Ambiguous matches, missing data or uncertain uploads stop automatic cleanup.
 
 The journal and original FIT backups are encrypted with `MOWL_STATE_KEY` and

@@ -2,6 +2,11 @@ name: Sync MOWL to Garmin Connect
 
 on:
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only show what would happen (do not upload or delete)'
+        type: boolean
+        default: false
   push:
     branches: [mowl-actions-migration]
   schedule:
@@ -70,12 +75,12 @@ jobs:
       - name: Run synchronization
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+          if [ "$GITHUB_EVENT_NAME" = schedule ] || [ "${{ inputs.dry_run }}" != "true" ]; then
             test -n "$MOWL_STATE_KEY"
             test -n "$MOWL_START_AFTER"
             export MOWL_CLOUD_STATE=1
             export GARMINTOKENS="$GITHUB_WORKSPACE/outputs/mowl-sync/garmin-tokens"
-            python mowl_sync.py --days 7 --settle-minutes 30 --after "$MOWL_START_AFTER" --apply > "$RUNNER_TEMP/mowl-sync.log" 2>&1 || { echo "Synchronization failed; original activities are retained when verification fails."; exit 1; }
+            python -u mowl_sync.py --days 7 --settle-minutes 30 --after "$MOWL_START_AFTER" --apply 2> "$RUNNER_TEMP/mowl-sync-errors.log" || { echo "Synchronization failed; see the status messages above."; exit 1; }
           else
             test -n "$GARMIN_TOKENS_JSON"
             token_dir="$(mktemp -d)"
@@ -83,5 +88,5 @@ jobs:
             umask 077
             printf '%s' "$GARMIN_TOKENS_JSON" > "$token_dir/garmin_tokens.json"
             export GARMINTOKENS="$token_dir"
-            python mowl_sync.py --days 2 > "$RUNNER_TEMP/mowl-sync.log" 2>&1 || { echo "Dry run failed; check the Strava and Garmin sessions."; exit 1; }
+            python -u mowl_sync.py --days 7 --after "$MOWL_START_AFTER" 2> "$RUNNER_TEMP/mowl-sync-errors.log" || { echo "Dry run failed; check the Strava and Garmin sessions."; exit 1; }
           fi

@@ -228,12 +228,14 @@ def process(activity, match, api, downloader, journal, root, apply):
     output = folder / 'to-garmin.fit'
     garmin_id = match['activityId'] if match else None
     if match:
+        log.info('Strava %s: merging with Garmin %s', ident, garmin_id)
         data = api.download_activity(str(garmin_id), api.ActivityDownloadFormat.ORIGINAL)
         garmin_file = folder / 'garmin-original.zip'
         garmin_file.write_bytes(data)
         garmin_file.chmod(0o600)
         merge(original_fit, garmin_file, output)
     else:
+        log.info('Strava %s: no matching Garmin activity; preparing MOWL original', ident)
         shutil.copyfile(original_fit, output)
     output.chmod(0o600)
     read_fit(output)
@@ -241,6 +243,7 @@ def process(activity, match, api, downloader, journal, root, apply):
         log.warning('Strava %s: another run already reserved this activity', ident)
         return 'skipped'
     try:
+        log.info('Strava %s: uploading FIT to Garmin', ident)
         uploaded = uploaded_activity_id(api.upload_activity(str(output)))
         detail = api.get_activity(uploaded)
         if not isinstance(detail, dict) or str(detail.get('activityId')) != uploaded:
@@ -249,7 +252,7 @@ def process(activity, match, api, downloader, journal, root, apply):
     except Exception as exc:
         journal.update(ident, 'uncertain', detail=str(exc)[:500])
         raise RuntimeError('Upload may have happened; journal blocks automatic retry. Check Garmin before resolving.') from exc
-    log.warning('Uploaded Garmin %s. Original Garmin and Strava activities have NOT been deleted.', uploaded)
+    log.info('Strava %s: uploaded Garmin activity %s; checking before cleanup', ident, uploaded)
     return 'uploaded'
 
 
@@ -265,6 +268,7 @@ def cleanup_uploaded(activity, api, journal, root, days, marker):
         return
     _, original_id, uploaded_id = state
     if not original_id:
+        log.info('Strava %s: no Garmin original to replace; synchronization complete', ident)
         journal.update(ident, 'complete', uploaded_id)
         return
     artifact_dir = journal.artifacts(ident)
@@ -277,6 +281,7 @@ def cleanup_uploaded(activity, api, journal, root, days, marker):
     if str(uploaded.get('activityId')) != uploaded_id:
         raise RuntimeError('Cannot verify uploaded Garmin activity')
     verify_uploaded_metrics(uploaded, merged_file)
+    log.info('Strava %s: uploaded Garmin %s metrics verified', ident, uploaded_id)
     original = api.get_activity(original_id)
     if str(original.get('activityId')) != original_id:
         raise RuntimeError('Cannot verify original Garmin activity')
@@ -288,6 +293,7 @@ def cleanup_uploaded(activity, api, journal, root, days, marker):
     candidates = [x for x in recent_rides(days, marker, include_all=True)
                   if str(x['id']) != ident and marker.casefold() not in x['name'].casefold()
                   and abs((dt.date.fromisoformat(x['date']) - ride_day).days) <= 1]
+    log.info('Strava %s: checking %d possible non-MOWL copies', ident, len(candidates))
     matched = []
     if candidates:
         with tempfile.TemporaryDirectory(dir=folder) as tmp:
@@ -305,10 +311,7 @@ def cleanup_uploaded(activity, api, journal, root, days, marker):
                     backup.chmod(0o600)
                     matched.append((row['id'], backup))
     if not matched:
-        journal.update(ident, 'awaiting_strava', uploaded_id,
-                       'Waiting for matching Garmin copy on Strava')
-        log.warning('Strava %s: watch copy not yet identified; retaining Garmin original', ident)
-        return
+        log.info('Strava %s: no matching watch copy found; nothing to delete on Strava', ident)
     # Mutations are reserved before starting. If the process stops or a response
     # is unclear, automatic retries stop rather than risk deleting the wrong item.
     if not journal.claim_cleanup(ident):
@@ -316,7 +319,9 @@ def cleanup_uploaded(activity, api, journal, root, days, marker):
         return
     try:
         for duplicate_id, backup in matched:
+            log.info('Strava %s: deleting verified watch copy %s', ident, duplicate_id)
             delete_confirmed_watch_copy(duplicate_id, ident, mowl_file, backup, garmin_file)
+        log.info('Strava %s: replacing Garmin original %s with %s', ident, original_id, uploaded_id)
         api.delete_activity(original_id)
         try:
             api.get_activity(original_id)
@@ -344,18 +349,24 @@ def main(argv=None):
         parser.error('Invalid days or waiting time')
     if args.apply and os.getenv('MOWL_CLOUD_STATE') != '1':
         parser.error('Uploading requires the encrypted GitHub journal')
-    logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter('%(levelname)s %(message)s'))
+    log.addHandler(handler)
+    log.propagate = False
     log.setLevel(logging.INFO)
     marker = os.getenv('MOWL_STRAVA_MARKER', 'MOWL').strip()
     if not marker:
         raise ValueError('MOWL activity marker must not be empty')
     after = timestamp(args.after) if args.after else None
+    log.info('Mode: %s; checking last %d days, waiting %d minutes after each ride',
+             'synchronize' if args.apply else 'dry run', args.days, args.settle_minutes)
     root = Path('outputs/mowl-sync')
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     cloud = None
     token_file = None
     prior_token = None
     if args.apply:
+        log.info('Restoring encrypted synchronization journal')
         from cloud_sync_state import CloudState
         cloud = CloudState(root, os.environ['GITHUB_REPOSITORY'], os.environ['GH_TOKEN'], os.environ['MOWL_STATE_KEY'])
         cloud.restore()
@@ -368,16 +379,21 @@ def main(argv=None):
     from garmin_connect import get_api
     import pandas as pd
 
+    log.info('Reading Strava activities')
     activities = recent_rides(args.days, marker)
+    log.info('Found %d MOWL rides on Strava', len(activities))
+    log.info('Connecting to Garmin')
     api = get_api()
     if cloud and token_file.read_bytes() != prior_token:
         cloud.checkpoint()
         prior_token = token_file.read_bytes()
     now = dt.datetime.now(UTC)
     rows = api.get_activities_by_date((now.date() - dt.timedelta(days=args.days + 1)).isoformat(), (now.date() + dt.timedelta(days=1)).isoformat())
+    log.info('Found %d Garmin activities in the search period', len(rows))
     journal = Journal(root / 'journal.sqlite3', checkpoint=cloud.checkpoint if cloud else None)
     failures = 0
     for activity in activities:
+        log.info('Processing Strava %s', activity['id'])
         try:
             previous = journal.get(activity['id'])
             if previous:
@@ -395,22 +411,31 @@ def main(argv=None):
                 records, _ = read_fit(fit)
                 begin, finish = min(records), max(records)
                 if now - begin > dt.timedelta(days=args.days) or (after and begin < after):
+                    log.info('Strava %s: outside the configured date range', activity['id'])
                     continue
                 if now < finish + dt.timedelta(minutes=args.settle_minutes):
-                    log.info('Waiting for Garmin synchronization')
+                    log.info('Strava %s: waiting for Garmin synchronization', activity['id'])
                     continue
                 detail = dict(activity, start_date=begin.isoformat(), elapsed_time=(finish - begin).total_seconds())
                 match = find_garmin_match(detail, rows)
                 outcome = process(detail, match, api, lambda *_: fit, journal, root, args.apply)
                 if outcome == 'uploaded':
                     cleanup_uploaded(detail, api, journal, root, args.days, marker)
-        except Exception:
+        except Exception as exc:
             failures += 1
-            log.exception('Could not process activity')
+            log.error('Strava %s: processing failed (%s); check the activity and journal before retrying',
+                      activity['id'], type(exc).__name__)
+            if isinstance(exc, ValueError) and str(exc).startswith('Imported Garmin metric '):
+                log.error('%s', exc)
+    log.info('Finished: %d MOWL rides checked, %d failures', len(activities), failures)
     if cloud and token_file.read_bytes() != prior_token:
         cloud.checkpoint()
     return 1 if failures else 0
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        log.error('Synchronization stopped during setup (%s); check the last status message and credentials', type(exc).__name__)
+        sys.exit(1)

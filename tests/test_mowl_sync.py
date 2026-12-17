@@ -158,3 +158,37 @@ def test_cleanup_refuses_if_imported_metrics_missing(tmp_path, activity, monkeyp
     with pytest.raises(ValueError, match='calories'):
         mowl_sync.cleanup_uploaded(activity, API(), journal, tmp_path, 2, 'MOWL')
     assert journal.get('1')[0] == 'uploaded'
+
+
+def test_cleanup_succeeds_when_strava_watch_copy_is_absent(tmp_path, activity, monkeypatch):
+    import mowl_sync
+    import strava
+    import strava_browser
+    start = dt.datetime(2026, 11, 23, 5, 54, 44, tzinfo=dt.timezone.utc)
+    folder = tmp_path / 'artifacts'
+    folder.mkdir()
+    for name in ('mowl-original.fit', 'garmin-original.zip', 'to-garmin.fit'):
+        make_fit(folder / name, start, [(0, {}), (10, {})], 100)
+    monkeypatch.setattr(mowl_sync, 'fit_device_identity', lambda path: (123, start, start, 10))
+    monkeypatch.setattr(strava_browser, 'recent_rides', lambda *a, **k: [
+        {'id': 1, 'name': 'MOWL Just Ride', 'date': '2026-11-23'}])
+    monkeypatch.setattr(strava, 'download_multiple_activities', lambda *a, **k: pytest.fail('No copies to download'))
+    monkeypatch.setattr(strava_browser, 'delete_confirmed_watch_copy', lambda *a: pytest.fail('MOWL must be kept'))
+    class API:
+        deleted = False
+        def get_activity(self, ident):
+            if str(ident) == '55':
+                if self.deleted:
+                    raise RuntimeError('404 not found')
+                return {'activityId': 55, 'summaryDTO': {'startTimeGMT': start.isoformat()}}
+            return {'activityId': 123, 'summaryDTO': {'distance': 100, 'calories': 342, 'trainingEffect': 0.4}}
+        def delete_activity(self, ident):
+            assert ident == '55'
+            self.deleted = True
+    journal = Journal(tmp_path / 'db')
+    journal.reserve('1', '55', folder)
+    journal.update('1', 'awaiting_strava', '123')
+    api = API()
+    mowl_sync.cleanup_uploaded(activity, api, journal, tmp_path, 2, 'MOWL')
+    assert api.deleted
+    assert journal.get('1') == ('complete', '55', '123')
