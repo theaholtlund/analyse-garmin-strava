@@ -68,43 +68,37 @@ cp .env.template .env
 
 ## Run the Project Files
 
-Garmin Connect:
-The file holds functions related to Garmin Connect operations, and running the script will create follow-up tasks in Todoist for today's activities that have not yet been processed.
+Garmin Connect: The file holds functions related to Garmin Connect operations, and running the script will create follow-up tasks in Todoist for today's activities that have not yet been processed.
 
 ```bash
 python garmin_connect.py
 ```
 
-Strava:
-The file holds functions related to Strava operations, and running the script will output details on the activities completed on the days specified in the ACTIVITY_DAYS_RANGE variable from Strava.
+Strava: The file holds functions related to Strava operations, and running the script will output details on the activities completed on the days specified in the ACTIVITY_DAYS_RANGE variable from Strava.
 
 ```bash
 python strava.py
 ```
 
-Comparison between Strava and Garmin:
-The file holds functions related to comparing activities from Garmin Connect to Strava, and running the script will output any activities from Garmin Connect that are not in Strava for the days specified in the ACTIVITY_DAYS_RANGE variable.
+Comparison between Strava and Garmin: The file holds functions related to comparing activities from Garmin Connect to Strava, and running the script will output any activities from Garmin Connect that are not in Strava for the days specified in the ACTIVITY_DAYS_RANGE variable.
 
 ```bash
 python compare_strava_garmin.py
 ```
 
-Sync between Strava and Garmin:
-The file holds functions related to keeping track of activities synchronised from Strava to Garmin Connect, and running the script will synchronise activities of the type virtual ride from Strava to Garmin Connect.
+Sync between Strava and Garmin: The file holds functions related to keeping track of activities synchronised from Strava to Garmin Connect, and running the script will synchronise activities of the type virtual ride from Strava to Garmin Connect.
 
 ```bash
 python strava_garmin_sync.py
 ```
 
-Running metrics from Garmin Connect:
-Running this script will display a dashboard with various metrics related to running activities, distances and statistics for the current year so far.
+Running metrics from Garmin Connect: Running this script will display a dashboard with various metrics related to running activities, distances and statistics for the current year so far.
 
 ```bash
 python dashboard.py
 ```
 
-Testing:
-The project has a tests directory and uses pytest with mocked APIs.
+Testing: The project has a tests directory and uses pytest with mocked APIs.
 
 ```bash
 python -m pytest -v
@@ -117,54 +111,20 @@ python -m pytest -v
 
 ## MOWL and Garmin FIT merge
 
-Create a local test file from a MOWL original FIT and a Garmin original FIT or
-Garmin original ZIP:
+Create a local test file from a MOWL original FIT and a Garmin original FIT or Garmin original ZIP:
 
 ```bash
 python merge_cycling_fit.py path/to/mowl.fit path/to/garmin.zip outputs/merged.fit
 ```
 
-The files must contain one session each and overlap by at least 80% of the
-shorter record interval. The output has one record per timestamp; on overlapping
-heart-rate readings MOWL is preferred, with Garmin as fallback when MOWL has no valid reading. Power, cadence,
-speed and distance records come from MOWL. The larger session distance is used
-as the total, without scaling the original MOWL distance series. Elapsed time
-covers both recordings; timer time is the larger explicitly recorded timer value,
-if present. These are different measures, especially when a device was paused.
+The files must contain one session each and overlap by at least 80% of the shorter record interval. The output has one record per timestamp; on overlapping heart-rate readings MOWL is preferred, with Garmin as fallback when MOWL has no valid reading. Power, cadence, speed and distance records come from MOWL. The larger session distance is used as the total, without scaling the original MOWL distance series. Elapsed time covers both recordings; timer time is the larger explicitly recorded timer value, if present. These are different measures, especially when a device was paused.
 
-The summary distance may differ from the record series and Garmin may recalculate it.
-The Garmin file supplies the base, including its device-specific messages, laps,
-events, calories and training-effect fields. MOWL power and cadence summaries
-are added; pause events remain Garmin’s. Some summaries may not describe the
-added data exactly, and Garmin may ignore or recalculate fields on import. The automated sync checks important metrics after import and retains encrypted backups of the originals.
+The summary distance may differ from the record series and Garmin may recalculate it. The Garmin file supplies the base, including its device-specific messages, laps, events, calories and training-effect fields. MOWL power and cadence summaries are added; pause events remain Garmin’s. Some summaries may not describe the added data exactly, and Garmin may ignore or recalculate fields on import. The automated sync checks important metrics after import and retains encrypted backups of the originals.
 
 ## Automatic MOWL to Garmin sync
 
-A GitHub Actions job checks for MOWL activities every 15 minutes and waits at
-least 30 minutes after an activity ends for the Garmin watch to synchronize.
-Manual runs also synchronize by default; select `dry_run` to inspect the plan
-without uploading or deleting activities. The synchronization step reports its
-progress and activity IDs in the Actions log.
-It uses the saved Strava session and the existing Garmin credentials. The Strava
-API application is inactive, so the job uses the Strava website session. An
-expired browser session requires renewing the `MOWL_STRAVA_SESSION` secret.
+A GitHub Actions job checks for MOWL activities every 15 minutes and waits at least 30 minutes after an activity ends for the Garmin watch to synchronize. Manual runs also synchronize by default; select `dry_run` to inspect the plan without uploading or deleting activities. The synchronization step reports its progress and activity IDs in the Actions log. It uses the saved Strava session and the existing Garmin credentials. The Strava API application is inactive, so the job uses the Strava website session. An expired browser session requires renewing the `MOWL_STRAVA_SESSION` secret.
 
-The job combines matching activities using MOWL heart rate first and Garmin as
-fallback, or imports MOWL alone if no Garmin activity has appeared. If Garmin
-arrives later than the waiting period, it will not be merged automatically.
-The Garmin original and merged FIT are encrypted and checkpointed before the
-original Garmin activity is deleted and the merged file is uploaded. After
-checking the imported metrics and verifying the duplicate's device and session
-against the original FIT, it deletes the watch copy from Strava. If the upload
-result is uncertain, automatic retries stop; the Garmin original remains in the
-encrypted backup and may need manual restoration. If no matching watch copy is present on
-Strava, it replaces the Garmin original without deleting anything on Strava. A
-watch copy arriving later will not be removed automatically. The MOWL Strava activity is protected.
-Ambiguous matches, missing data or uncertain uploads stop automatic cleanup.
+The job combines matching activities using MOWL heart rate first and Garmin as fallback, or imports MOWL alone if no Garmin activity has appeared. If Garmin arrives later than the waiting period, it will not be merged automatically. The Garmin original and merged FIT are encrypted and checkpointed before the original Garmin activity is deleted and the merged file is uploaded. After checking the imported metrics and verifying the duplicate's device and session against the original FIT, it deletes the watch copy from Strava. If the upload result is uncertain, automatic retries stop; the Garmin original remains in the encrypted backup and may need manual restoration. If no matching watch copy is present on Strava, it replaces the Garmin original without deleting anything on Strava. A watch copy arriving later will not be removed automatically. The MOWL Strava activity is protected. Ambiguous matches, missing data or uncertain uploads stop automatic cleanup.
 
-The journal and original FIT backups are encrypted with `MOWL_STATE_KEY` and
-stored on the `mowl-sync-state` branch. This repository is public: the branch
-contains ciphertext, not readable training data. Do not delete or rotate the
-key without migrating that state. GitHub Actions secrets must never be printed
-or committed. Jobs can fail if Strava changes its website, sessions expire or
-Garmin changes its unofficial API; check GitHub Actions for failures.
+The journal and original FIT backups are encrypted with `MOWL_STATE_KEY` and stored on the `mowl-sync-state` branch. This repository is public: the branch contains ciphertext, not readable training data. Do not delete or rotate the key without migrating that state. GitHub Actions secrets must never be printed or committed. Jobs can fail if Strava changes its website, sessions expire or Garmin changes its unofficial API; check GitHub Actions for failures.
