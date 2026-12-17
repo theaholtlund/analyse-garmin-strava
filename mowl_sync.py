@@ -494,6 +494,13 @@ def main(argv=None):
                     failures += 1
                     log.error('Strava %s: journal status %s requires review; no automatic retry', activity['id'], previous[0])
                     log.error('Strava %s: %s', activity['id'], safe_failure_reason(journal.failure_detail(activity['id'])))
+                    if previous[0] == 'uncertain' and journal.artifacts(activity['id']):
+                        records, _ = read_fit(Path(journal.artifacts(activity['id'])) / 'mowl-original.fit')
+                        begin, finish = min(records), max(records)
+                        interval = {'start_date': begin.isoformat(), 'elapsed_time': (finish - begin).total_seconds()}
+                        for candidate in rows:
+                            if find_garmin_match(interval, [candidate]):
+                                log.info('Strava %s: overlapping Garmin activity %s requires verification', activity['id'], candidate['activityId'])
                 else:
                     log.info('Activity is already recorded as %s', previous[0])
                 continue
