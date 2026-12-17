@@ -73,18 +73,43 @@ def test_upload_failure_diagnostics_do_not_expose_api_details():
     assert safe_failure_reason('Garmin did not confirm a successful import') == 'Garmin did not confirm a successful import'
     assert safe_failure_reason('409 Client Error at https://example.com/?token=secret') == 'Garmin or journal request returned HTTP 409'
     assert 'secret' not in safe_failure_reason('unexpected response containing secret')
+    assert safe_failure_reason('409 at https://connectapi.garmin.com/upload') == 'Garmin request returned HTTP 409'
+    assert safe_failure_reason('409 at https://api.github.com/repos') == 'GitHub request returned HTTP 409'
 
 
-def test_merge_path_uploads_mowl_and_garmin_data(tmp_path, activity):
+def test_conflict_recovery_requires_unambiguous_garmin_rejection(tmp_path, activity, monkeypatch):
+    import mowl_sync
+    start = dt.datetime(2026, 11, 23, 5, 54, 44, tzinfo=dt.timezone.utc)
+    folder = tmp_path / 'artifacts'
+    folder.mkdir()
+    make_fit(folder / 'mowl-original.fit', start, [(0, {}), (1000, {})], 100)
+    journal = Journal(tmp_path / 'db')
+    journal.reserve('1', '55', folder)
+    journal.update('1', 'uncertain', detail='409 at https://api.github.com/repos')
+    called = []
+    monkeypatch.setattr(mowl_sync, 'replace_garmin_original', lambda *args: called.append(args))
+    assert not mowl_sync.recover_conflict(activity, None, journal, [row()])
+    journal.update('1', 'uncertain', detail='409 at https://connectapi.garmin.com/upload')
+    with pytest.raises(ValueError, match='Multiple'):
+        mowl_sync.recover_conflict(activity, None, journal, [row(), row(56)])
+    assert not called
+    assert mowl_sync.recover_conflict(activity, None, journal, [row()])
+    assert len(called) == 1
+
+
+def test_merge_path_uploads_mowl_and_garmin_data(tmp_path, activity, monkeypatch):
     import io
     import zipfile
+    import mowl_sync
     from merge_cycling_fit import read_fit
     start = dt.datetime(2026, 11, 23, 5, 54, 44, tzinfo=dt.timezone.utc)
     mowl = tmp_path / 'mowl.fit'
     garmin = tmp_path / 'garmin.fit'
     make_fit(mowl, start, [(0, {'heart_rate': 90, 'power': 100}), (10, {'heart_rate': 91, 'power': 120})], 100)
     make_fit(garmin, start, [(0, {'heart_rate': 100}), (10, {'heart_rate': 101})], 110)
+    monkeypatch.setattr(mowl_sync, 'fit_device_identity', lambda path: (123, start, start, 10))
     class API:
+        deleted = False
         class ActivityDownloadFormat:
             ORIGINAL = 1
         def download_activity(self, ident, fmt):
@@ -94,16 +119,24 @@ def test_merge_path_uploads_mowl_and_garmin_data(tmp_path, activity):
                 archive.writestr('original.fit', garmin.read_bytes())
             return output.getvalue()
         def upload_activity(self, path):
+            assert self.deleted
             records, session = read_fit(path)
             assert records[start]['heart_rate'] == 90
             assert records[start]['power'] == 100
             assert session['total_distance'] == 110
             return {'detailedImportResult': {'successes': [{'internalId': 123}], 'failures': []}}
         def get_activity(self, ident):
+            if str(ident) == '55':
+                if self.deleted:
+                    raise RuntimeError('404 not found')
+                return {'activityId': 55, 'summaryDTO': {'startTimeGMT': start.isoformat()}}
             return {'activityId': int(ident)}
+        def delete_activity(self, ident):
+            assert ident == '55'
+            self.deleted = True
     journal = Journal(tmp_path / 'db')
     assert process(activity, row(), API(), lambda *_: mowl, journal, tmp_path / 'out', True) == 'uploaded'
-    assert journal.get(1) == ('uploaded', '55', '123')
+    assert journal.get(1) == ('uploaded_replacement', '55', '123')
 
 
 def test_cleanup_deletes_only_after_metrics_and_exact_fit_match(tmp_path, activity, monkeypatch):

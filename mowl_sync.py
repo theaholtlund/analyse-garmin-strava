@@ -112,7 +112,7 @@ class Journal:
         return str(path)
 
     def claim_cleanup(self, ident):
-        cursor = self.db.execute("UPDATE mowl_sync SET status='cleanup_in_progress', updated=CURRENT_TIMESTAMP WHERE strava_id=? AND status IN ('uploaded','awaiting_strava')", (str(ident),))
+        cursor = self.db.execute("UPDATE mowl_sync SET status='cleanup_in_progress', updated=CURRENT_TIMESTAMP WHERE strava_id=? AND status IN ('uploaded','awaiting_strava','uploaded_replacement')", (str(ident),))
         self.db.commit()
         if cursor.rowcount == 1 and self.checkpoint:
             self.checkpoint()
@@ -153,7 +153,8 @@ def safe_failure_reason(detail):
         return detail
     match = re.search(r'\b(400|401|403|404|409|413|422|429|500|502|503|504)\b', detail or '')
     if match:
-        return f'Garmin or journal request returned HTTP {match.group(1)}'
+        service = 'Garmin' if 'garmin.com' in (detail or '').lower() else ('GitHub' if 'github.com' in (detail or '').lower() else 'Garmin or journal')
+        return f'{service} request returned HTTP {match.group(1)}'
     return 'The original error is unavailable or cannot safely be shown in the log'
 
 
@@ -225,6 +226,76 @@ def verify_uploaded_metrics(detail, fit_path):
         raise ValueError('Imported Garmin distance is unavailable')
 
 
+def replace_garmin_original(ident, original_id, api, journal, folder):
+    """Backups are checkpointed before deleting; uncertain mutations are never retried."""
+    original_id = str(original_id)
+    garmin_file = folder / 'garmin-original.zip'
+    output = folder / 'to-garmin.fit'
+    read_fit(garmin_file)
+    read_fit(output)
+    identity = fit_device_identity(garmin_file)
+    original = api.get_activity(original_id)
+    start = (original.get('summaryDTO') or {}).get('startTimeGMT')
+    if str(original.get('activityId')) != original_id or not start or abs((timestamp(start) - identity[2]).total_seconds()) > 1:
+        raise RuntimeError('Original Garmin activity does not match backup')
+    journal.update(ident, 'deleting_original')
+    log.info('Strava %s: deleting backed-up Garmin original %s before upload', ident, original_id)
+    try:
+        api.delete_activity(original_id)
+        try:
+            api.get_activity(original_id)
+        except Exception as exc:
+            if '404' not in str(exc):
+                raise RuntimeError('Could not confirm Garmin deletion') from exc
+        else:
+            raise RuntimeError('Original Garmin activity is still accessible')
+        journal.update(ident, 'original_deleted')
+    except Exception as exc:
+        journal.update(ident, 'deletion_uncertain', detail=str(exc)[:500])
+        raise RuntimeError('Deletion is uncertain; backup retained and automatic retry blocked') from exc
+    upload_prepared(ident, api, journal, folder, replacement=True)
+
+
+def upload_prepared(ident, api, journal, folder, replacement=False):
+    output = folder / 'to-garmin.fit'
+    journal.update(ident, 'uploading')
+    try:
+        log.info('Strava %s: uploading FIT to Garmin', ident)
+        uploaded = uploaded_activity_id(api.upload_activity(str(output)))
+        detail = api.get_activity(uploaded)
+        if not isinstance(detail, dict) or str(detail.get('activityId')) != uploaded:
+            raise ValueError('Uploaded Garmin activity could not be verified')
+        journal.update(ident, 'uploaded_replacement' if replacement else 'uploaded', uploaded)
+    except Exception as exc:
+        journal.update(ident, 'uncertain', detail=str(exc)[:500])
+        log.error('Strava %s: %s', ident, safe_failure_reason(str(exc)))
+        if replacement:
+            log.error('Strava %s: Garmin original is backed up in the encrypted journal; restore manually after checking Garmin', ident)
+        raise RuntimeError('Upload may have happened; journal blocks automatic retry. Check Garmin before resolving.') from exc
+    log.info('Strava %s: uploaded Garmin activity %s; checking before cleanup', ident, uploaded)
+
+
+def recover_conflict(activity, api, journal, rows):
+    """Only resume a known Garmin 409 if the original is the sole matching ride."""
+    ident = str(activity['id'])
+    state = journal.get(ident)
+    detail = journal.failure_detail(ident) or ''
+    if not state or state[0] != 'uncertain' or not state[1] or state[2] or safe_failure_reason(detail) != 'Garmin request returned HTTP 409':
+        return False
+    artifact_dir = journal.artifacts(ident)
+    if not artifact_dir:
+        raise RuntimeError('Missing backups for conflict recovery')
+    folder = Path(artifact_dir)
+    records, _ = read_fit(folder / 'mowl-original.fit')
+    begin, finish = min(records), max(records)
+    match = find_garmin_match({'start_date': begin.isoformat(), 'elapsed_time': (finish - begin).total_seconds()}, rows)
+    if not match or str(match['activityId']) != state[1]:
+        raise RuntimeError('Cannot uniquely identify the original Garmin activity for conflict recovery')
+    log.info('Strava %s: Garmin rejected the earlier upload; resuming with backed-up original', ident)
+    replace_garmin_original(ident, state[1], api, journal, folder)
+    return True
+
+
 def process(activity, match, api, downloader, journal, root, apply):
     ident = str(activity['id'])
     if not ident.isdigit():
@@ -264,18 +335,10 @@ def process(activity, match, api, downloader, journal, root, apply):
     if not journal.reserve(ident, garmin_id, folder):
         log.warning('Strava %s: another run already reserved this activity', ident)
         return 'skipped'
-    try:
-        log.info('Strava %s: uploading FIT to Garmin', ident)
-        uploaded = uploaded_activity_id(api.upload_activity(str(output)))
-        detail = api.get_activity(uploaded)
-        if not isinstance(detail, dict) or str(detail.get('activityId')) != uploaded:
-            raise ValueError('Uploaded Garmin activity could not be verified')
-        journal.update(ident, 'uploaded', uploaded)
-    except Exception as exc:
-        journal.update(ident, 'uncertain', detail=str(exc)[:500])
-        log.error('Strava %s: %s', ident, safe_failure_reason(str(exc)))
-        raise RuntimeError('Upload may have happened; journal blocks automatic retry. Check Garmin before resolving.') from exc
-    log.info('Strava %s: uploaded Garmin activity %s; checking before cleanup', ident, uploaded)
+    if garmin_id:
+        replace_garmin_original(ident, garmin_id, api, journal, folder)
+    else:
+        upload_prepared(ident, api, journal, folder)
     return 'uploaded'
 
 
@@ -287,7 +350,7 @@ def cleanup_uploaded(activity, api, journal, root, days, marker):
 
     ident = str(activity['id'])
     state = journal.get(ident)
-    if not state or state[0] not in ('uploaded', 'awaiting_strava'):
+    if not state or state[0] not in ('uploaded', 'awaiting_strava', 'uploaded_replacement'):
         return
     _, original_id, uploaded_id = state
     if not original_id:
@@ -305,12 +368,13 @@ def cleanup_uploaded(activity, api, journal, root, days, marker):
         raise RuntimeError('Cannot verify uploaded Garmin activity')
     verify_uploaded_metrics(uploaded, merged_file)
     log.info('Strava %s: uploaded Garmin %s metrics verified', ident, uploaded_id)
-    original = api.get_activity(original_id)
-    if str(original.get('activityId')) != original_id:
-        raise RuntimeError('Cannot verify original Garmin activity')
-    start = (original.get('summaryDTO') or {}).get('startTimeGMT')
-    if not start or abs((timestamp(start) - identity[2]).total_seconds()) > 1:
-        raise RuntimeError('Original Garmin activity start does not match backup')
+    if state[0] != 'uploaded_replacement':
+        original = api.get_activity(original_id)
+        if str(original.get('activityId')) != original_id:
+            raise RuntimeError('Cannot verify original Garmin activity')
+        start = (original.get('summaryDTO') or {}).get('startTimeGMT')
+        if not start or abs((timestamp(start) - identity[2]).total_seconds()) > 1:
+            raise RuntimeError('Original Garmin activity start does not match backup')
     mowl_records, _ = read_fit(mowl_file)
     ride_day = min(mowl_records).astimezone().date()
     candidates = [x for x in recent_rides(days, marker, include_all=True)
@@ -344,15 +408,16 @@ def cleanup_uploaded(activity, api, journal, root, days, marker):
         for duplicate_id, backup in matched:
             log.info('Strava %s: deleting verified watch copy %s', ident, duplicate_id)
             delete_confirmed_watch_copy(duplicate_id, ident, mowl_file, backup, garmin_file)
-        log.info('Strava %s: replacing Garmin original %s with %s', ident, original_id, uploaded_id)
-        api.delete_activity(original_id)
-        try:
-            api.get_activity(original_id)
-        except Exception as exc:
-            if '404' not in str(exc):
-                raise RuntimeError('Cannot verify deletion of original Garmin activity') from exc
-        else:
-            raise RuntimeError('Original Garmin activity is still accessible')
+        if state[0] != 'uploaded_replacement':
+            log.info('Strava %s: replacing Garmin original %s with %s', ident, original_id, uploaded_id)
+            api.delete_activity(original_id)
+            try:
+                api.get_activity(original_id)
+            except Exception as exc:
+                if '404' not in str(exc):
+                    raise RuntimeError('Cannot verify deletion of original Garmin activity') from exc
+            else:
+                raise RuntimeError('Original Garmin activity is still accessible')
         journal.update(ident, 'complete', uploaded_id)
     except Exception as exc:
         journal.update(ident, 'cleanup_uncertain', uploaded_id, str(exc)[:500])
@@ -420,9 +485,11 @@ def main(argv=None):
         try:
             previous = journal.get(activity['id'])
             if previous:
-                if args.apply and previous[0] in ('uploaded', 'awaiting_strava'):
+                if args.apply and previous[0] == 'uncertain' and recover_conflict(activity, api, journal, rows):
                     cleanup_uploaded(activity, api, journal, root, args.days, marker)
-                elif previous[0] in ('uploading', 'uncertain', 'cleanup_in_progress', 'cleanup_uncertain'):
+                elif args.apply and previous[0] in ('uploaded', 'awaiting_strava', 'uploaded_replacement'):
+                    cleanup_uploaded(activity, api, journal, root, args.days, marker)
+                elif previous[0] in ('uploading', 'uncertain', 'cleanup_in_progress', 'cleanup_uncertain', 'deleting_original', 'original_deleted', 'deletion_uncertain'):
                     failures += 1
                     log.error('Strava %s: journal status %s requires review; no automatic retry', activity['id'], previous[0])
                     log.error('Strava %s: %s', activity['id'], safe_failure_reason(journal.failure_detail(activity['id'])))

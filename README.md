@@ -155,9 +155,12 @@ expired browser session requires renewing the `MOWL_STRAVA_SESSION` secret.
 The job combines matching activities using MOWL heart rate first and Garmin as
 fallback, or imports MOWL alone if no Garmin activity has appeared. If Garmin
 arrives later than the waiting period, it will not be merged automatically.
-After checking the imported Garmin metrics and verifying the duplicate's device
-and session against the original FIT, it deletes the watch copy from Strava and
-replaces the original Garmin activity. If no matching watch copy is present on
+The Garmin original and merged FIT are encrypted and checkpointed before the
+original Garmin activity is deleted and the merged file is uploaded. After
+checking the imported metrics and verifying the duplicate's device and session
+against the original FIT, it deletes the watch copy from Strava. If the upload
+result is uncertain, automatic retries stop; the Garmin original remains in the
+encrypted backup and may need manual restoration. If no matching watch copy is present on
 Strava, it replaces the Garmin original without deleting anything on Strava. A
 watch copy arriving later will not be removed automatically. The MOWL Strava activity is protected.
 Ambiguous matches, missing data or uncertain uploads stop automatic cleanup.
