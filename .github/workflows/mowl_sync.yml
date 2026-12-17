@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Only show what would happen (do not upload or delete)'
+        description: 'Dry run, do not upload or delete'
         type: boolean
         default: false
   push:
