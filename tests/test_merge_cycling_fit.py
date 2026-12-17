@@ -1,12 +1,11 @@
+# Import required libraries
 from datetime import datetime, timedelta, timezone
-
 import pytest
 from fit_tool.fit_file_builder import FitFileBuilder
 from fit_tool.profile.messages.file_id_message import FileIdMessage
 from fit_tool.profile.messages.record_message import RecordMessage
 from fit_tool.profile.messages.session_message import SessionMessage
 from fit_tool.profile.profile_type import FileType, Manufacturer
-
 from merge_cycling_fit import merge, read_fit
 
 

@@ -6,7 +6,7 @@ on:
     - cron: "0 6-21/3 * * *" # Run workflow every three hours between 06:00 and 21:00 daily
   workflow_dispatch: # Allow manual trigger
 
-# Both workflows update the same encrypted Garmin session and journal.
+# Both workflows update the same encrypted Garmin session and journal
 concurrency:
   group: mowl-garmin-sync
   cancel-in-progress: false

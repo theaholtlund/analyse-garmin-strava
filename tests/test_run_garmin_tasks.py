@@ -1,8 +1,7 @@
+# Import required libraries
 import sys
 import types
-
 import pytest
-
 from scripts import run_garmin_tasks
 
 
