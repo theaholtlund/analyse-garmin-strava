@@ -8,7 +8,6 @@ Work in progress. Project working with Strava and Garmin Connect data in various
 - Implement functionality for dashboard on total distance ran this year, including from multisport activities?
 - Include total distance for other activity types in dashboard too?
 - Add to task in Todoist if one already exists, instead of creating new one?
-- Implement working functionality in GitHub workflow to upload cycling activities to Garmin Connect?
 - Remove default gear when uploading virtual ride activities to Garmin Connect?
 - Implement functionality to update calendar notes with calories using AppleScript?
 - Implement functionality to create Todoist task suggesting updating gear in Garmin Connect if calendar description contains certain words, such as for a speed run?
