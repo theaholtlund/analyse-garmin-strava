@@ -276,11 +276,12 @@ def upload_prepared(ident, api, journal, folder, replacement=False):
 
 
 def recover_conflict(activity, api, journal, rows):
-    """Only resume a known Garmin 409 if the original is the sole matching ride."""
+    """Resume an unresolved 409 only when the original is the sole matching ride."""
     ident = str(activity['id'])
     state = journal.get(ident)
     detail = journal.failure_detail(ident) or ''
-    if not state or state[0] != 'uncertain' or not state[1] or state[2] or safe_failure_reason(detail) != 'Garmin request returned HTTP 409':
+    reason = safe_failure_reason(detail)
+    if not state or state[0] != 'uncertain' or not state[1] or state[2] or reason not in ('Garmin request returned HTTP 409', 'Garmin or journal request returned HTTP 409'):
         return False
     artifact_dir = journal.artifacts(ident)
     if not artifact_dir:
