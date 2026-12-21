@@ -498,12 +498,16 @@ def main(argv=None):
             raise RuntimeError('Encrypted state does not contain Garmin tokens')
         prior_token = token_file.read_bytes()
     from strava import download_multiple_activities
-    from strava_browser import recent_rides
+    from strava_browser import recent_rides, StravaActivityListError
     from garmin_connect import get_api
     import pandas as pd
 
     log.info('Reading Strava activities')
-    activities = recent_rides(args.days, marker)
+    try:
+        activities = recent_rides(args.days, marker)
+    except StravaActivityListError as exc:
+        log.error('%s', exc)
+        return 1
     log.info('Found %d MOWL rides on Strava', len(activities))
     log.info('Connecting to Garmin')
     api = get_api()
@@ -560,6 +564,8 @@ def main(argv=None):
             log.error('Strava %s: processing failed (%s); check the activity and journal before retrying',
                       activity['id'], type(exc).__name__)
             if isinstance(exc, ValueError) and str(exc).startswith('Imported Garmin metric '):
+                log.error('%s', exc)
+            elif isinstance(exc, StravaActivityListError):
                 log.error('%s', exc)
     log.info('Finished: %d MOWL rides checked, %d failures', len(activities), failures)
     if cloud and token_file.read_bytes() != prior_token:

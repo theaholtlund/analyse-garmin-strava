@@ -10,6 +10,11 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
+from selenium.common.exceptions import TimeoutException
+
+
+class StravaActivityListError(RuntimeError):
+    """The Strava activity list could not be read safely."""
 
 
 def open_browser():
@@ -24,6 +29,25 @@ def open_browser():
     return webdriver.Chrome(options=options)
 
 
+def wait_for_activity_rows(driver, first_page):
+    """Retry a slow list once; never mistake an unknown page for an empty list."""
+    for attempt in range(2):
+        try:
+            return WebDriverWait(driver, 20).until(
+                EC.presence_of_all_elements_located((By.CSS_SELECTOR, 'tr.training-activity-row'))
+            )
+        except TimeoutException as exc:
+            if attempt:
+                raise StravaActivityListError(
+                    'Strava activity rows did not load after two attempts; '
+                    'check the Strava session, service status, and activity page layout'
+                ) from exc
+            # Refresh only the first page: later pagination can be managed by
+            # JavaScript and a refresh could silently return to page one.
+            if first_page:
+                driver.refresh()
+
+
 def recent_rides(days, marker, activity_id=None, include_all=False):
     driver = open_browser()
     try:
@@ -34,8 +58,8 @@ def recent_rides(days, marker, activity_id=None, include_all=False):
         # Include a buffer day for timezone differences. Stop only once a full
         # page is older, and fail rather than silently skip after 100 pages.
         cutoff = dt.date.today() - dt.timedelta(days=days + 1)
-        for _ in range(100):
-            rows = WebDriverWait(driver, 20).until(EC.presence_of_all_elements_located((By.CSS_SELECTOR, 'tr.training-activity-row')))
+        for page in range(100):
+            rows = wait_for_activity_rows(driver, first_page=(page == 0))
             dates = []
             for row in rows:
                 date_text = row.find_element(By.CSS_SELECTOR, '.view-col.col-date').text
