@@ -58,6 +58,7 @@ class CloudState:
         nonce = data[len(MAGIC):len(MAGIC)+12]
         raw = AESGCM(self.key).decrypt(nonce, data[len(MAGIC)+12:], MAGIC)
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Validate every entry before extracting the authenticated backup
         with tarfile.open(fileobj=io.BytesIO(raw), mode='r:gz') as archive:
             for item in archive.getmembers():
                 parts = Path(item.name).parts
@@ -84,6 +85,7 @@ class CloudState:
     def checkpoint(self):
         if not self.sha:
             raise RuntimeError('Cloud state was not restored; refusing to checkpoint')
+        # GitHub rejects a stale SHA, preventing an unnoticed overwrite of newer state
         payload = self.request('PUT', f'contents/{STATE_PATH}', json={
             'message': 'Update encrypted MOWL sync state', 'branch': BRANCH, 'sha': self.sha,
             'content': base64.b64encode(self.pack()).decode('ascii')})

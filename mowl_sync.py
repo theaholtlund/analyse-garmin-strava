@@ -338,7 +338,7 @@ def reconcile_uploaded(activity, api, journal, rows):
     return True
 
 
-def process(activity, match, api, downloader, journal, root, apply):
+def process(activity, match, api, original, journal, root, apply):
     ident = str(activity['id'])
     if not ident.isdigit():
         raise ValueError('Invalid Strava activity ID')
@@ -351,7 +351,6 @@ def process(activity, match, api, downloader, journal, root, apply):
     parent = Path(root) / ident
     parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     folder = Path(tempfile.mkdtemp(prefix='attempt-', dir=parent))
-    original = downloader(activity, folder)
     if not original:
         raise RuntimeError('Strava original download failed')
     # Strava may return a gzip or ZIP instead of a bare FIT.
@@ -384,7 +383,7 @@ def process(activity, match, api, downloader, journal, root, apply):
     return 'uploaded'
 
 
-def cleanup_uploaded(activity, api, journal, root, days, marker):
+def cleanup_uploaded(activity, api, journal, days, marker):
     """Remove verified duplicates only after checking imported Garmin metrics."""
     from strava_browser import recent_rides, delete_confirmed_watch_copy
     from strava import download_multiple_activities
@@ -525,9 +524,9 @@ def main(argv=None):
             previous = journal.get(activity['id'])
             if previous:
                 if args.apply and previous[0] == 'uncertain' and (recover_conflict(activity, api, journal, rows) or reconcile_uploaded(activity, api, journal, rows)):
-                    cleanup_uploaded(activity, api, journal, root, args.days, marker)
+                    cleanup_uploaded(activity, api, journal, args.days, marker)
                 elif args.apply and previous[0] in ('uploaded', 'awaiting_strava', 'uploaded_replacement'):
-                    cleanup_uploaded(activity, api, journal, root, args.days, marker)
+                    cleanup_uploaded(activity, api, journal, args.days, marker)
                 elif previous[0] in ('uploading', 'uncertain', 'cleanup_in_progress', 'cleanup_uncertain', 'deleting_original', 'original_deleted', 'deletion_uncertain'):
                     failures += 1
                     log.error('Strava %s: journal status %s requires review; no automatic retry', activity['id'], previous[0])
@@ -556,9 +555,9 @@ def main(argv=None):
                     continue
                 detail = dict(activity, start_date=begin.isoformat(), elapsed_time=(finish - begin).total_seconds())
                 match = find_garmin_match(detail, rows)
-                outcome = process(detail, match, api, lambda *_: fit, journal, root, args.apply)
+                outcome = process(detail, match, api, fit, journal, root, args.apply)
                 if outcome == 'uploaded':
-                    cleanup_uploaded(detail, api, journal, root, args.days, marker)
+                    cleanup_uploaded(detail, api, journal, args.days, marker)
         except Exception as exc:
             failures += 1
             log.error('Strava %s: processing failed (%s); check the activity and journal before retrying',

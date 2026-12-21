@@ -23,11 +23,13 @@ def main():
 
     try:
         garmin_connect.get_api()
+        # Persist refreshed tokens before creating any Todoist tasks
         if token_file.read_bytes() != previous_token:
             state.checkpoint()
             previous_token = token_file.read_bytes()
         garmin_connect.main()
     finally:
+        # A later API call may refresh the session even if task creation fails
         if token_file.read_bytes() != previous_token:
             state.checkpoint()
 

@@ -22,11 +22,13 @@ def restore_session(profile, source):
     options.add_argument(f'--user-data-dir={profile}')
     driver = webdriver.Chrome(options=options)
     try:
+        # Chrome requires a page on the cookie's domain before cookies can be added
         driver.get('https://www.strava.com/')
         for cookie in cookies:
             if cookie.get('domain', '').lstrip('.') not in ('strava.com', 'www.strava.com'):
                 raise ValueError('Invalid cookie domain')
             driver.add_cookie({k: v for k, v in cookie.items() if k in ('name', 'value', 'domain', 'path', 'secure', 'httpOnly', 'expiry', 'sameSite')})
+        # Confirm the restored cookies still provide an authenticated session
         driver.get('https://www.strava.com/dashboard')
         if not driver.current_url.startswith('https://www.strava.com/dashboard'):
             raise RuntimeError('Strava session is not authenticated')

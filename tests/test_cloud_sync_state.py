@@ -1,6 +1,5 @@
 # Import required libraries
 import base64
-from pathlib import Path
 import pytest
 from cryptography.exceptions import InvalidTag
 from cloud_sync_state import CloudState

@@ -45,11 +45,10 @@ def test_upload_is_journaled_and_not_repeated(tmp_path, activity):
             return {'activityId': int(ident)}
     api = API()
     journal = Journal(tmp_path / 'db')
-    downloader = lambda activity, folder: source
-    assert process(activity, None, api, downloader, journal, tmp_path / 'out', False) == 'planned'
+    assert process(activity, None, api, source, journal, tmp_path / 'out', False) == 'planned'
     assert api.calls == 0
-    assert process(activity, None, api, downloader, journal, tmp_path / 'out', True) == 'uploaded'
-    assert process(activity, None, api, downloader, journal, tmp_path / 'out', True) == 'skipped'
+    assert process(activity, None, api, source, journal, tmp_path / 'out', True) == 'uploaded'
+    assert process(activity, None, api, source, journal, tmp_path / 'out', True) == 'skipped'
     assert api.calls == 1
 
 
@@ -62,10 +61,10 @@ def test_failed_upload_is_not_retried(tmp_path, activity):
             raise TimeoutError('response lost')
     journal = Journal(tmp_path / 'db')
     with pytest.raises(RuntimeError, match='may have happened'):
-        process(activity, None, API(), lambda *_: source, journal, tmp_path / 'out', True)
+        process(activity, None, API(), source, journal, tmp_path / 'out', True)
     assert journal.get(1)[0] == 'uncertain'
     assert journal.failure_detail(1) == 'response lost'
-    assert process(activity, None, API(), lambda *_: source, journal, tmp_path / 'out', True) == 'skipped'
+    assert process(activity, None, API(), source, journal, tmp_path / 'out', True) == 'skipped'
 
 
 def test_upload_failure_diagnostics_do_not_expose_api_details():
@@ -161,7 +160,7 @@ def test_merge_path_uploads_mowl_and_garmin_data(tmp_path, activity, monkeypatch
             assert ident == '55'
             self.deleted = True
     journal = Journal(tmp_path / 'db')
-    assert process(activity, row(), API(), lambda *_: mowl, journal, tmp_path / 'out', True) == 'uploaded'
+    assert process(activity, row(), API(), mowl, journal, tmp_path / 'out', True) == 'uploaded'
     assert journal.get(1) == ('uploaded_replacement', '55', '123')
 
 
@@ -199,7 +198,7 @@ def test_cleanup_deletes_only_after_metrics_and_exact_fit_match(tmp_path, activi
     journal.reserve('1', '55', folder)
     journal.update('1', 'uploaded', '123')
     api = API()
-    mowl_sync.cleanup_uploaded(activity, api, journal, tmp_path, 2, 'MOWL')
+    mowl_sync.cleanup_uploaded(activity, api, journal, 2, 'MOWL')
     assert removed == [(2, '1')]
     assert api.deleted
     assert journal.get('1') == ('complete', '55', '123')
@@ -222,7 +221,7 @@ def test_cleanup_refuses_if_imported_metrics_missing(tmp_path, activity, monkeyp
     journal.reserve('1', '55', folder)
     journal.update('1', 'uploaded', '123')
     with pytest.raises(ValueError, match='calories'):
-        mowl_sync.cleanup_uploaded(activity, API(), journal, tmp_path, 2, 'MOWL')
+        mowl_sync.cleanup_uploaded(activity, API(), journal, 2, 'MOWL')
     assert journal.get('1')[0] == 'uploaded'
 
 
@@ -255,6 +254,6 @@ def test_cleanup_succeeds_when_strava_watch_copy_is_absent(tmp_path, activity, m
     journal.reserve('1', '55', folder)
     journal.update('1', 'awaiting_strava', '123')
     api = API()
-    mowl_sync.cleanup_uploaded(activity, api, journal, tmp_path, 2, 'MOWL')
+    mowl_sync.cleanup_uploaded(activity, api, journal, 2, 'MOWL')
     assert api.deleted
     assert journal.get('1') == ('complete', '55', '123')
