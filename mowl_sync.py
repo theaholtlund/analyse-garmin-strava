@@ -338,16 +338,13 @@ def reconcile_uploaded(activity, api, journal, rows):
     return True
 
 
-def process(activity, match, api, original, journal, root, apply):
+def process(activity, match, api, original, journal, root):
     ident = str(activity['id'])
     if not ident.isdigit():
         raise ValueError('Invalid Strava activity ID')
     if journal.get(ident):
         log.warning('Strava %s: already in journal (%s); no retry', ident, journal.get(ident)[0])
         return 'skipped'
-    if not apply:
-        log.info('Strava %s: would %s', ident, 'merge with Garmin ' + str(match['activityId']) if match else 'upload MOWL original')
-        return 'planned'
     parent = Path(root) / ident
     parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     folder = Path(tempfile.mkdtemp(prefix='attempt-', dir=parent))
@@ -462,14 +459,13 @@ def cleanup_uploaded(activity, api, journal, days, marker):
 def main(argv=None):
     load_dotenv()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--apply', action='store_true', help='Upload and clean up; default is dry run')
     parser.add_argument('--days', type=int, default=7)
     parser.add_argument('--after', help='Only activities starting at or after this UTC timestamp')
-    parser.add_argument('--settle-minutes', type=int, default=30)
+    parser.add_argument('--settle-minutes', type=int, default=5)
     args = parser.parse_args(argv)
     if args.days <= 0 or args.settle_minutes < 0:
         parser.error('Invalid days or waiting time')
-    if args.apply and os.getenv('MOWL_CLOUD_STATE') != '1':
+    if os.getenv('MOWL_CLOUD_STATE') != '1':
         parser.error('Uploading requires the encrypted GitHub journal')
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(logging.Formatter('%(levelname)s %(message)s'))
@@ -480,22 +476,17 @@ def main(argv=None):
     if not marker:
         raise ValueError('MOWL activity marker must not be empty')
     after = timestamp(args.after) if args.after else None
-    log.info('Mode: %s; checking last %d days, waiting %d minutes after each ride',
-             'synchronize' if args.apply else 'dry run', args.days, args.settle_minutes)
+    log.info('Checking last %d days, waiting %d minutes after each ride', args.days, args.settle_minutes)
     root = Path('outputs/mowl-sync')
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    cloud = None
-    token_file = None
-    prior_token = None
-    if args.apply:
-        log.info('Restoring encrypted synchronization journal')
-        from cloud_sync_state import CloudState
-        cloud = CloudState(root, os.environ['GITHUB_REPOSITORY'], os.environ['GH_TOKEN'], os.environ['MOWL_STATE_KEY'])
-        cloud.restore()
-        token_file = root / 'garmin-tokens' / 'garmin_tokens.json'
-        if not token_file.is_file():
-            raise RuntimeError('Encrypted state does not contain Garmin tokens')
-        prior_token = token_file.read_bytes()
+    log.info('Restoring encrypted synchronization journal')
+    from cloud_sync_state import CloudState
+    cloud = CloudState(root, os.environ['GITHUB_REPOSITORY'], os.environ['GH_TOKEN'], os.environ['MOWL_STATE_KEY'])
+    cloud.restore()
+    token_file = root / 'garmin-tokens' / 'garmin_tokens.json'
+    if not token_file.is_file():
+        raise RuntimeError('Encrypted state does not contain Garmin tokens')
+    prior_token = token_file.read_bytes()
     from strava import download_multiple_activities
     from strava_browser import recent_rides, StravaActivityListError
     from garmin_connect import get_api
@@ -510,22 +501,22 @@ def main(argv=None):
     log.info('Found %d MOWL rides on Strava', len(activities))
     log.info('Connecting to Garmin')
     api = get_api()
-    if cloud and token_file.read_bytes() != prior_token:
+    if token_file.read_bytes() != prior_token:
         cloud.checkpoint()
         prior_token = token_file.read_bytes()
     now = dt.datetime.now(UTC)
     rows = api.get_activities_by_date((now.date() - dt.timedelta(days=args.days + 1)).isoformat(), (now.date() + dt.timedelta(days=1)).isoformat())
     log.info('Found %d Garmin activities in the search period', len(rows))
-    journal = Journal(root / 'journal.sqlite3', checkpoint=cloud.checkpoint if cloud else None)
+    journal = Journal(root / 'journal.sqlite3', checkpoint=cloud.checkpoint)
     failures = 0
     for activity in activities:
         log.info('Processing Strava %s', activity['id'])
         try:
             previous = journal.get(activity['id'])
             if previous:
-                if args.apply and previous[0] == 'uncertain' and (recover_conflict(activity, api, journal, rows) or reconcile_uploaded(activity, api, journal, rows)):
+                if previous[0] == 'uncertain' and (recover_conflict(activity, api, journal, rows) or reconcile_uploaded(activity, api, journal, rows)):
                     cleanup_uploaded(activity, api, journal, args.days, marker)
-                elif args.apply and previous[0] in ('uploaded', 'awaiting_strava', 'uploaded_replacement'):
+                elif previous[0] in ('uploaded', 'awaiting_strava', 'uploaded_replacement'):
                     cleanup_uploaded(activity, api, journal, args.days, marker)
                 elif previous[0] in ('uploading', 'uncertain', 'cleanup_in_progress', 'cleanup_uncertain', 'deleting_original', 'original_deleted', 'deletion_uncertain'):
                     failures += 1
@@ -551,11 +542,12 @@ def main(argv=None):
                     log.info('Strava %s: outside the configured date range', activity['id'])
                     continue
                 if now < finish + dt.timedelta(minutes=args.settle_minutes):
-                    log.info('Strava %s: waiting for Garmin synchronization', activity['id'])
+                    ready_at = finish + dt.timedelta(minutes=args.settle_minutes)
+                    log.info('Strava %s: waiting until %s UTC for Garmin synchronization; a later run will retry', activity['id'], ready_at.strftime('%Y-%m-%d %H:%M:%S'))
                     continue
                 detail = dict(activity, start_date=begin.isoformat(), elapsed_time=(finish - begin).total_seconds())
                 match = find_garmin_match(detail, rows)
-                outcome = process(detail, match, api, fit, journal, root, args.apply)
+                outcome = process(detail, match, api, fit, journal, root)
                 if outcome == 'uploaded':
                     cleanup_uploaded(detail, api, journal, args.days, marker)
         except Exception as exc:
@@ -567,7 +559,7 @@ def main(argv=None):
             elif isinstance(exc, StravaActivityListError):
                 log.error('%s', exc)
     log.info('Finished: %d MOWL rides checked, %d failures', len(activities), failures)
-    if cloud and token_file.read_bytes() != prior_token:
+    if token_file.read_bytes() != prior_token:
         cloud.checkpoint()
     return 1 if failures else 0
 

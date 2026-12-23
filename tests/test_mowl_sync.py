@@ -45,10 +45,8 @@ def test_upload_is_journaled_and_not_repeated(tmp_path, activity):
             return {'activityId': int(ident)}
     api = API()
     journal = Journal(tmp_path / 'db')
-    assert process(activity, None, api, source, journal, tmp_path / 'out', False) == 'planned'
-    assert api.calls == 0
-    assert process(activity, None, api, source, journal, tmp_path / 'out', True) == 'uploaded'
-    assert process(activity, None, api, source, journal, tmp_path / 'out', True) == 'skipped'
+    assert process(activity, None, api, source, journal, tmp_path / 'out') == 'uploaded'
+    assert process(activity, None, api, source, journal, tmp_path / 'out') == 'skipped'
     assert api.calls == 1
 
 
@@ -61,10 +59,10 @@ def test_failed_upload_is_not_retried(tmp_path, activity):
             raise TimeoutError('response lost')
     journal = Journal(tmp_path / 'db')
     with pytest.raises(RuntimeError, match='may have happened'):
-        process(activity, None, API(), source, journal, tmp_path / 'out', True)
+        process(activity, None, API(), source, journal, tmp_path / 'out')
     assert journal.get(1)[0] == 'uncertain'
     assert journal.failure_detail(1) == 'response lost'
-    assert process(activity, None, API(), source, journal, tmp_path / 'out', True) == 'skipped'
+    assert process(activity, None, API(), source, journal, tmp_path / 'out') == 'skipped'
 
 
 def test_upload_failure_diagnostics_do_not_expose_api_details():
@@ -160,7 +158,7 @@ def test_merge_path_uploads_mowl_and_garmin_data(tmp_path, activity, monkeypatch
             assert ident == '55'
             self.deleted = True
     journal = Journal(tmp_path / 'db')
-    assert process(activity, row(), API(), mowl, journal, tmp_path / 'out', True) == 'uploaded'
+    assert process(activity, row(), API(), mowl, journal, tmp_path / 'out') == 'uploaded'
     assert journal.get(1) == ('uploaded_replacement', '55', '123')
 
 

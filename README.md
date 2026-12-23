@@ -55,7 +55,7 @@ pbcopy < ~/.garminconnect/garmin_tokens.json
 
 4. Keep these existing GitHub secrets configured too: `GARMIN_USER`, `GARMIN_PASS`, `TODOIST_SECTION_ID`, `TODOIST_PROJECT_ID`, and `TODOIST_API_TOKEN`.
 
-The `GARMIN_TOKENS_JSON` secret is still used for MOWL dry runs. Scheduled Garmin-to-Todoist and MOWL runs instead use the tokens in the encrypted journal, protected by `MOWL_STATE_KEY`. If that session expires or is revoked, updating `GARMIN_TOKENS_JSON` alone does not update the encrypted journal.
+Scheduled Garmin-to-Todoist and MOWL runs use the tokens in the encrypted journal, protected by `MOWL_STATE_KEY`. If that session expires or is revoked, updating `GARMIN_TOKENS_JSON` alone does not update the encrypted journal.
 
 ## Configure Environment Variables
 
@@ -122,7 +122,7 @@ The summary distance may differ from the record series and Garmin may recalculat
 
 ## Automatic MOWL to Garmin sync
 
-A GitHub Actions job checks for MOWL activities every 15 minutes and waits at least 30 minutes after an activity ends for the Garmin watch to synchronize. Manual runs also synchronize by default; select `dry_run` to inspect the plan without uploading or deleting activities. The synchronization step reports its progress and activity IDs in the Actions log. It uses the saved Strava session and the existing Garmin credentials. The Strava API application is inactive, so the job uses the Strava website session. An expired browser session requires renewing the `MOWL_STRAVA_SESSION` secret.
+A GitHub Actions job is scheduled to check for MOWL activities every 15 minutes and waits at least 5 minutes after an activity ends for the Garmin watch to synchronize. Manual runs use the same waiting period. If a ride is still waiting, the log shows when it becomes eligible and a later run will retry it. GitHub may delay scheduled runs. The synchronization step reports its progress and activity IDs in the Actions log. It uses the saved Strava session and the existing Garmin credentials. The Strava API application is inactive, so the job uses the Strava website session. An expired browser session requires renewing the `MOWL_STRAVA_SESSION` secret.
 
 The job combines matching activities using MOWL heart rate first and Garmin as fallback, or imports MOWL alone if no Garmin activity has appeared. If Garmin arrives later than the waiting period, it will not be merged automatically. The Garmin original and merged FIT are encrypted and checkpointed before the original Garmin activity is deleted and the merged file is uploaded. After checking the imported metrics and verifying the duplicate's device and session against the original FIT, it deletes the watch copy from Strava. If the upload result is uncertain, automatic retries stop; the Garmin original remains in the encrypted backup and may need manual restoration. If no matching watch copy is present on Strava, it replaces the Garmin original without deleting anything on Strava. A watch copy arriving later will not be removed automatically. The MOWL Strava activity is protected. Ambiguous matches, missing data or uncertain uploads stop automatic cleanup.
 

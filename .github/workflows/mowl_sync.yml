@@ -2,11 +2,6 @@ name: Sync MOWL to Garmin Connect
 
 on:
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: 'Dry run, do not upload or delete'
-        type: boolean
-        default: false
   push:
     branches: [mowl-actions-migration]
   schedule:
@@ -27,7 +22,6 @@ jobs:
     env:
       GARMIN_USER: ${{ secrets.GARMIN_USER }}
       GARMIN_PASS: ${{ secrets.GARMIN_PASS }}
-      GARMIN_TOKENS_JSON: ${{ secrets.GARMIN_TOKENS_JSON }}
       STRAVA_SESSION_COOKIES: ${{ secrets.MOWL_STRAVA_SESSION }}
       MOWL_STATE_KEY: ${{ secrets.MOWL_STATE_KEY }}
       GH_TOKEN: ${{ github.token }}
@@ -75,18 +69,8 @@ jobs:
       - name: Run synchronization
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = schedule ] || [ "${{ inputs.dry_run }}" != "true" ]; then
-            test -n "$MOWL_STATE_KEY"
-            test -n "$MOWL_START_AFTER"
-            export MOWL_CLOUD_STATE=1
-            export GARMINTOKENS="$GITHUB_WORKSPACE/outputs/mowl-sync/garmin-tokens"
-            python -u mowl_sync.py --days 7 --settle-minutes 30 --after "$MOWL_START_AFTER" --apply 2> "$RUNNER_TEMP/mowl-sync-errors.log" || { echo "Synchronization failed; see the status messages above."; exit 1; }
-          else
-            test -n "$GARMIN_TOKENS_JSON"
-            token_dir="$(mktemp -d)"
-            trap 'rm -rf "$token_dir"' EXIT
-            umask 077
-            printf '%s' "$GARMIN_TOKENS_JSON" > "$token_dir/garmin_tokens.json"
-            export GARMINTOKENS="$token_dir"
-            python -u mowl_sync.py --days 7 --after "$MOWL_START_AFTER" 2> "$RUNNER_TEMP/mowl-sync-errors.log" || { echo "Dry run failed; check the Strava and Garmin sessions."; exit 1; }
-          fi
+          test -n "$MOWL_STATE_KEY"
+          test -n "$MOWL_START_AFTER"
+          export MOWL_CLOUD_STATE=1
+          export GARMINTOKENS="$GITHUB_WORKSPACE/outputs/mowl-sync/garmin-tokens"
+          python -u mowl_sync.py --days 7 --settle-minutes 5 --after "$MOWL_START_AFTER" 2> "$RUNNER_TEMP/mowl-sync-errors.log" || { echo "Synchronization failed; see the status messages above."; exit 1; }
