@@ -206,6 +206,8 @@ def download_multiple_activities(activities_df, download_dir=None):
     downloaded_files = []
 
     try:
+        from strava_browser import restore_browser_cookies
+        restore_browser_cookies(driver)
         if use_saved_session:
             logger.info("Checking saved Strava browser session")
             driver.get("https://www.strava.com/dashboard")

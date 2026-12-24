@@ -1,5 +1,6 @@
 """Read the signed-in athlete's activity list using the dedicated Chrome session."""
 import datetime as dt
+import json
 import os
 import re
 from pathlib import Path
@@ -17,6 +18,22 @@ class StravaActivityListError(RuntimeError):
     """The Strava activity list could not be read safely."""
 
 
+def restore_browser_cookies(driver):
+    """Restore Actions cookies for each Chrome process, including session cookies."""
+    raw = os.getenv('STRAVA_SESSION_COOKIES')
+    if not raw:
+        return
+    cookies = json.loads(raw)
+    if not isinstance(cookies, list) or not cookies:
+        raise StravaActivityListError('Invalid saved Strava session')
+    driver.get('https://www.strava.com/')
+    for cookie in cookies:
+        if cookie.get('domain', '').lstrip('.') not in ('strava.com', 'www.strava.com'):
+            raise StravaActivityListError('Invalid Strava cookie domain')
+        driver.add_cookie({k: v for k, v in cookie.items() if k in
+                           ('name', 'value', 'domain', 'path', 'secure', 'httpOnly', 'expiry', 'sameSite')})
+
+
 def open_browser():
     """Open the dedicated signed-in Strava profile in headless Chrome."""
     profile = Path(os.getenv('STRAVA_CHROME_PROFILE', 'outputs/strava-browser-profile')).expanduser().resolve()
@@ -26,7 +43,13 @@ def open_browser():
     options.add_argument('--headless=new')
     options.add_argument('--window-size=1200,900')
     options.add_argument(f'--user-data-dir={profile}')
-    return webdriver.Chrome(options=options)
+    driver = webdriver.Chrome(options=options)
+    try:
+        restore_browser_cookies(driver)
+    except Exception:
+        driver.quit()
+        raise
+    return driver
 
 
 def wait_for_activity_rows(driver, first_page):
@@ -52,8 +75,9 @@ def recent_rides(days, marker, activity_id=None, include_all=False):
     driver = open_browser()
     try:
         driver.get('https://www.strava.com/athlete/training')
-        if urlparse(driver.current_url).path != '/athlete/training':
-            raise RuntimeError('Strava browser session unavailable')
+        url = urlparse(driver.current_url)
+        if url.hostname != 'www.strava.com' or url.path != '/athlete/training':
+            raise StravaActivityListError('Strava activity list was redirected; check the session or Strava access')
         result = []
         # Include a buffer day for timezone differences. Stop only once a full
         # page is older, and fail rather than silently skip after 100 pages.
