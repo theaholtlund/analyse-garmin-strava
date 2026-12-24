@@ -1,4 +1,5 @@
 """Restore the Strava session stored in a GitHub Actions secret."""
+# Import required libraries
 import json
 import subprocess
 import sys
