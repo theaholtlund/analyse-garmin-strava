@@ -13,6 +13,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 
 from dotenv import load_dotenv
 
@@ -284,9 +285,9 @@ def upload_prepared(ident, api, journal, folder, replacement=False):
         journal.update(ident, 'uploaded_replacement' if replacement else 'uploaded', uploaded)
     except Exception as exc:
         journal.update(ident, 'uncertain', detail=str(exc)[:500])
-        log.error('Strava %s: %s', ident, safe_failure_reason(str(exc)))
+        log.warning('Strava %s: %s', ident, safe_failure_reason(str(exc)))
         if replacement:
-            log.error('Strava %s: Garmin original is backed up in the encrypted journal; restore manually after checking Garmin', ident)
+            log.warning('Strava %s: Garmin original is backed up in the encrypted journal', ident)
         raise RuntimeError('Upload may have happened; journal blocks automatic retry. Check Garmin before resolving.') from exc
     log.info('Strava %s: uploaded Garmin activity %s; checking before cleanup', ident, uploaded)
 
@@ -336,6 +337,27 @@ def reconcile_uploaded(activity, api, journal, rows):
     journal.update(ident, 'uploaded_replacement', candidate_id)
     log.info('Strava %s: verified uploaded Garmin activity %s against FIT backup', ident, candidate_id)
     return True
+
+
+def reconcile_recent_upload(activity, api, journal):
+    """Recheck an ambiguous import without ever uploading the FIT again."""
+    ident = str(activity['id'])
+    state = journal.get(ident)
+    if (not state or state[0] != 'uncertain' or not state[1] or
+            journal.failure_detail(ident) != 'Garmin did not return exactly one imported activity'):
+        return False
+    begin, end = activity_interval(activity)
+    start_day = (begin.date() - dt.timedelta(days=1)).isoformat()
+    end_day = (end.date() + dt.timedelta(days=1)).isoformat()
+    log.info('Strava %s: checking Garmin for the uploaded FIT before retrying on a later run', ident)
+    for delay in (0, 3, 7, 12):
+        if delay:
+            time.sleep(delay)
+        rows = api.get_activities_by_date(start_day, end_day)
+        if reconcile_uploaded(activity, api, journal, rows):
+            return True
+    log.warning('Strava %s: upload not yet verified; journal retains backups and blocks another upload', ident)
+    return False
 
 
 def process(activity, match, api, original, journal, root):
@@ -547,7 +569,12 @@ def main(argv=None):
                     continue
                 detail = dict(activity, start_date=begin.isoformat(), elapsed_time=(finish - begin).total_seconds())
                 match = find_garmin_match(detail, rows)
-                outcome = process(detail, match, api, fit, journal, root)
+                try:
+                    outcome = process(detail, match, api, fit, journal, root)
+                except RuntimeError:
+                    if not reconcile_recent_upload(detail, api, journal):
+                        raise
+                    outcome = 'uploaded'
                 if outcome == 'uploaded':
                     cleanup_uploaded(detail, api, journal, args.days, marker)
         except Exception as exc:

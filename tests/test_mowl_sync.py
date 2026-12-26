@@ -120,6 +120,53 @@ def test_reconcile_requires_exact_uploaded_file(tmp_path, activity):
     assert journal.get('1') == ('uploaded_replacement', '55', '123')
 
 
+def test_recent_upload_reconciliation_waits_for_exact_fit(tmp_path, activity, monkeypatch):
+    import mowl_sync
+    start = dt.datetime(2026, 11, 23, 5, 54, 44, tzinfo=dt.timezone.utc)
+    folder = tmp_path / 'artifacts'
+    folder.mkdir()
+    make_fit(folder / 'mowl-original.fit', start, [(0, {}), (1000, {})], 100)
+    make_fit(folder / 'to-garmin.fit', start, [(0, {}), (1000, {})], 100)
+    journal = Journal(tmp_path / 'db')
+    journal.reserve('1', '55', folder)
+    journal.update('1', 'uncertain', detail='Garmin did not return exactly one imported activity')
+    sleeps = []
+    monkeypatch.setattr(mowl_sync.time, 'sleep', sleeps.append)
+    class API:
+        searches = 0
+        class ActivityDownloadFormat:
+            ORIGINAL = 1
+        def get_activities_by_date(self, start_date, end_date):
+            self.searches += 1
+            return [] if self.searches == 1 else [row(123)]
+        def download_activity(self, ident, fmt):
+            return (folder / 'to-garmin.fit').read_bytes()
+        def get_activity(self, ident):
+            return {'activityId': int(ident)}
+        def upload_activity(self, path):
+            pytest.fail('An uncertain upload must never be uploaded again')
+    api = API()
+    assert mowl_sync.reconcile_recent_upload(activity, api, journal)
+    assert api.searches == 2
+    assert sleeps == [3]
+    assert journal.get('1') == ('uploaded_replacement', '55', '123')
+
+
+def test_recent_upload_reconciliation_leaves_unverified_upload_blocked(tmp_path, activity, monkeypatch):
+    import mowl_sync
+    journal = Journal(tmp_path / 'db')
+    journal.reserve('1', '55')
+    journal.update('1', 'uncertain', detail='Garmin did not return exactly one imported activity')
+    monkeypatch.setattr(mowl_sync.time, 'sleep', lambda delay: None)
+    class API:
+        def get_activities_by_date(self, start_date, end_date):
+            return []
+        def upload_activity(self, path):
+            pytest.fail('An uncertain upload must never be uploaded again')
+    assert not mowl_sync.reconcile_recent_upload(activity, API(), journal)
+    assert journal.get('1')[0] == 'uncertain'
+
+
 def test_merge_path_uploads_mowl_and_garmin_data(tmp_path, activity, monkeypatch):
     import io
     import zipfile
